@@ -9,6 +9,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.FuelScreen
 import com.example.ui.FuelViewModel
 import com.example.ui.theme.MyApplicationTheme
@@ -22,7 +24,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            MyApplicationTheme {
+            val uiState by fuelViewModel.uiState.collectAsStateWithLifecycle()
+            MyApplicationTheme(
+                accessibilitySettings = uiState.accessibilitySettings
+            ) {
                 val permissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestMultiplePermissions()
                 ) { permissions ->

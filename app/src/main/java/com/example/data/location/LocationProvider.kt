@@ -116,8 +116,8 @@ class LocationProvider(private val context: Context) {
                     isRealGps = true
                 )
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (_: Exception) {
+            // Fall through to null return when location provider is unavailable
         }
 
         return@withContext null

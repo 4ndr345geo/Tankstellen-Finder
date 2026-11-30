@@ -1,17 +1,19 @@
 package com.example.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,14 +28,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
@@ -45,6 +48,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -69,8 +73,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,20 +88,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.FuelType
 import com.example.data.model.SortOption
-import com.example.data.model.Station
-import androidx.compose.material3.FilledTonalButton
 import com.example.ui.components.FuelTypeSelector
 import com.example.ui.components.PriceStatsBanner
 import com.example.ui.components.RadiusSelector
 import com.example.ui.components.StationCard
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Language
+import com.example.ui.dialogs.AccessibilitySettingsDialog
 import com.example.ui.dialogs.CityPickerDialog
 import com.example.ui.dialogs.StationDetailSheet
 import com.example.ui.dialogs.WebviewDialog
 import com.example.ui.tabs.TwelveMonthStatsTab
-import com.example.ui.theme.PriceCheapest
-import com.example.ui.theme.StatusOpen
+import com.example.ui.theme.LocalTankColors
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -102,6 +108,11 @@ fun FuelScreen(
     onRequestGpsPermission: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
+    val tankColors = LocalTankColors.current
+
+    BackHandler(enabled = state.selectedTab != 0) {
+        viewModel.setSelectedTab(0)
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -111,7 +122,11 @@ fun FuelScreen(
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.semantics(mergeDescendants = true) {
+                            heading()
+                            contentDescription = "TankFinder Version 1.2.0, Spritpreise MTS-K"
+                        }
                     ) {
                         Box(
                             modifier = Modifier
@@ -128,11 +143,29 @@ fun FuelScreen(
                             )
                         }
                         Column {
-                            Text(
-                                text = "TankFinder",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Black
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "TankFinder",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Black
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ) {
+                                    Text(
+                                        text = "v1.2.0",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             Text(
                                 text = "Spritpreise MTS-K",
                                 style = MaterialTheme.typography.labelSmall,
@@ -143,26 +176,52 @@ fun FuelScreen(
                     }
                 },
                 actions = {
-                    // Web-Version action
+                    IconButton(
+                        onClick = { viewModel.setShowAccessibilityDialog(true) },
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("accessibility_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AccessibilityNew,
+                            contentDescription = "Barrierefreiheit-Einstellungen öffnen",
+                            tint = if (
+                                state.accessibilitySettings.highContrast ||
+                                state.accessibilitySettings.largeText ||
+                                state.accessibilitySettings.reduceMotion ||
+                                state.accessibilitySettings.showDataTables
+                            ) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
+
                     IconButton(
                         onClick = { viewModel.setShowWebviewDialog(true) },
-                        modifier = Modifier.testTag("webview_btn")
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("webview_btn")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Language,
-                            contentDescription = "Web-Version anzeigen",
+                            contentDescription = "Barrierefreie Web-Version anzeigen",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
 
-                    // Refresh action
                     IconButton(
                         onClick = { viewModel.fetchStations() },
-                        modifier = Modifier.testTag("refresh_btn")
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("refresh_btn")
                     ) {
                         if (state.isLoading) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .semantics { contentDescription = "Preise werden aktualisiert" },
                                 strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -187,34 +246,48 @@ fun FuelScreen(
                 NavigationBarItem(
                     selected = state.selectedTab == 0,
                     onClick = { viewModel.setSelectedTab(0) },
-                    icon = { Icon(Icons.Default.LocalGasStation, contentDescription = "Preise") },
+                    icon = { Icon(Icons.Default.LocalGasStation, contentDescription = null) },
                     label = { Text("Preise") },
-                    modifier = Modifier.testTag("tab_stations")
+                    modifier = Modifier
+                        .semantics {
+                            contentDescription = "Reiter Preise"
+                        }
+                        .testTag("tab_stations")
                 )
                 NavigationBarItem(
                     selected = state.selectedTab == 1,
                     onClick = { viewModel.setSelectedTab(1) },
-                    icon = {
-                        Icon(Icons.Default.Favorite, contentDescription = "Favoriten")
-                    },
+                    icon = { Icon(Icons.Default.Favorite, contentDescription = null) },
                     label = {
                         Text(if (state.favorites.isNotEmpty()) "Favoriten (${state.favorites.size})" else "Favoriten")
                     },
-                    modifier = Modifier.testTag("tab_favorites")
+                    modifier = Modifier
+                        .semantics {
+                            contentDescription = "Reiter Favoriten, ${state.favorites.size} gespeichert"
+                        }
+                        .testTag("tab_favorites")
                 )
                 NavigationBarItem(
                     selected = state.selectedTab == 2,
                     onClick = { viewModel.setSelectedTab(2) },
-                    icon = { Icon(Icons.Default.CalendarMonth, contentDescription = "12M-Statistik") },
+                    icon = { Icon(Icons.Default.CalendarMonth, contentDescription = null) },
                     label = { Text("12M-Statistik") },
-                    modifier = Modifier.testTag("tab_12m_stats")
+                    modifier = Modifier
+                        .semantics {
+                            contentDescription = "Reiter 12-Monats-Statistik und Rohöl"
+                        }
+                        .testTag("tab_12m_stats")
                 )
                 NavigationBarItem(
                     selected = state.selectedTab == 3,
                     onClick = { viewModel.setSelectedTab(3) },
-                    icon = { Icon(Icons.Default.Calculate, contentDescription = "Spar-Rechner & Info") },
+                    icon = { Icon(Icons.Default.Calculate, contentDescription = null) },
                     label = { Text("Rechner") },
-                    modifier = Modifier.testTag("tab_calculator")
+                    modifier = Modifier
+                        .semantics {
+                            contentDescription = "Reiter Spar-Rechner und Tipps"
+                        }
+                        .testTag("tab_calculator")
                 )
             }
         }
@@ -223,6 +296,11 @@ fun FuelScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .then(
+                    if (tankColors.isHighContrast) {
+                        Modifier.background(MaterialTheme.colorScheme.background)
+                    } else Modifier
+                )
         ) {
             when (state.selectedTab) {
                 0 -> StationsTabContent(
@@ -247,6 +325,14 @@ fun FuelScreen(
     }
 
     // Dialogs
+    if (state.showAccessibilityDialog) {
+        AccessibilitySettingsDialog(
+            settings = state.accessibilitySettings,
+            onUpdateSettings = { viewModel.updateAccessibilitySettings(it) },
+            onDismiss = { viewModel.setShowAccessibilityDialog(false) }
+        )
+    }
+
     if (state.showCityPickerDialog) {
         CityPickerDialog(
             onDismiss = { viewModel.setShowCityPickerDialog(false) },
@@ -279,12 +365,14 @@ fun FuelScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StationsTabContent(
     state: FuelUiState,
     viewModel: FuelViewModel,
     onRequestGpsPermission: () -> Unit
 ) {
+    val tankColors = LocalTankColors.current
     val filteredList = state.filteredStations
     val cheapestPrice = state.cheapestPrice
 
@@ -293,7 +381,6 @@ private fun StationsTabContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Location Selector Card
         item {
             LocationCard(
                 locationLabel = state.location.label,
@@ -309,7 +396,6 @@ private fun StationsTabContent(
             )
         }
 
-        // Fuel Type Selector
         item {
             FuelTypeSelector(
                 selectedFuel = state.selectedFuel,
@@ -317,7 +403,6 @@ private fun StationsTabContent(
             )
         }
 
-        // Radius Selector
         item {
             RadiusSelector(
                 currentRadiusKm = state.radiusKm,
@@ -325,7 +410,6 @@ private fun StationsTabContent(
             )
         }
 
-        // Price comparison stats summary banner
         item {
             PriceStatsBanner(
                 cheapestPrice = state.cheapestPrice,
@@ -336,7 +420,6 @@ private fun StationsTabContent(
             )
         }
 
-        // Search & Filter Bar
         item {
             SearchAndFilterSection(
                 searchQuery = state.searchQuery,
@@ -348,11 +431,12 @@ private fun StationsTabContent(
             )
         }
 
-        // Error message if any
         if (state.errorMessage != null) {
             item {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Assertive },
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     shape = RoundedCornerShape(12.dp)
                 ) {
@@ -362,8 +446,8 @@ private fun StationsTabContent(
                     ) {
                         Icon(
                             imageVector = Icons.Default.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error
+                            contentDescription = "Fehler",
+                            tint = MaterialTheme.colorScheme.onErrorContainer
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -372,40 +456,66 @@ private fun StationsTabContent(
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = { viewModel.dismissError() }) {
-                            Icon(Icons.Default.Clear, contentDescription = "Schließen", tint = MaterialTheme.colorScheme.error)
+                        IconButton(
+                            onClick = { viewModel.dismissError() },
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Clear,
+                                contentDescription = "Fehlermeldung schließen",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Stations Count and Status Header
         item {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column {
+                Column(
+                    modifier = Modifier.semantics(mergeDescendants = true) {
+                        heading()
+                        liveRegion = LiveRegionMode.Polite
+                        contentDescription = "${filteredList.size} Tankstellen gefunden. MTS-K Live-Echtzeitpreise aktiv."
+                    }
+                ) {
                     Text(
                         text = "${filteredList.size} Tankstellen gefunden",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Text(
-                        text = "🟢 MTS-K Live-Echtzeitpreise aktiv",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontSize = 11.sp
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(tankColors.statusOpen, CircleShape)
+                        )
+                        Text(
+                            text = "MTS-K Live-Echtzeitpreise aktiv",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tankColors.statusOpen,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp
+                        )
+                    }
                 }
 
                 if (state.isLoading) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                        }
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(14.dp),
@@ -422,7 +532,6 @@ private fun StationsTabContent(
             }
         }
 
-        // Empty state
         if (!state.isLoading && filteredList.isEmpty()) {
             item {
                 Card(
@@ -430,7 +539,7 @@ private fun StationsTabContent(
                         .fillMaxWidth()
                         .padding(vertical = 24.dp),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                 ) {
                     Column(
                         modifier = Modifier
@@ -443,12 +552,13 @@ private fun StationsTabContent(
                             imageVector = Icons.Default.LocalGasStation,
                             contentDescription = null,
                             modifier = Modifier.size(48.dp),
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                            tint = MaterialTheme.colorScheme.primary
                         )
                         Text(
                             text = "Keine Tankstellen gefunden",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.semantics { heading() }
                         )
                         Text(
                             text = "Vergrößere den Suchradius (z.B. auf 10 oder 15 km) oder deaktiviere den Filter 'Nur geöffnete'.",
@@ -460,7 +570,8 @@ private fun StationsTabContent(
                             onClick = {
                                 viewModel.setRadius(15f)
                                 viewModel.setOnlyOpen(false)
-                            }
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
                             Text("Suchradius auf 15 km erweitern")
                         }
@@ -469,11 +580,10 @@ private fun StationsTabContent(
             }
         }
 
-        // List of Stations
         items(filteredList, key = { it.id }) { station ->
             val isCheapest = cheapestPrice != null &&
-                    station.getPriceFor(state.selectedFuel) == cheapestPrice &&
-                    cheapestPrice > 0.0
+                station.getPriceFor(state.selectedFuel) == cheapestPrice &&
+                cheapestPrice > 0.0
 
             StationCard(
                 station = station,
@@ -484,18 +594,19 @@ private fun StationsTabContent(
             )
         }
 
-        // MTS-K & CC BY 4.0 Attribution Footer
         item {
             AttributionFooter()
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FavoritesTabContent(
     state: FuelUiState,
     viewModel: FuelViewModel
 ) {
+    val tankColors = LocalTankColors.current
     val favorites = state.favorites
 
     LazyColumn(
@@ -504,19 +615,20 @@ private fun FavoritesTabContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.semantics(mergeDescendants = true) { heading() }
                 ) {
                     Icon(
                         imageVector = Icons.Default.Favorite,
                         contentDescription = null,
-                        tint = Color(0xFFEF4444)
+                        tint = tankColors.statusClosed
                     )
                     Text(
                         text = "Gespeicherte Favoriten (${favorites.size})",
@@ -529,14 +641,20 @@ private fun FavoritesTabContent(
                     FilledTonalButton(
                         onClick = { viewModel.refreshFavoritePrices() },
                         enabled = !state.isRefreshingFavorites,
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
                         if (state.isRefreshingFavorites) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .semantics { contentDescription = "Favoritenpreise werden geprüft" },
+                                strokeWidth = 2.dp
+                            )
                         } else {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Preise live prüfen", style = MaterialTheme.typography.labelSmall)
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Preise live prüfen", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -550,7 +668,7 @@ private fun FavoritesTabContent(
                         .fillMaxWidth()
                         .padding(vertical = 32.dp),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                 ) {
                     Column(
                         modifier = Modifier
@@ -563,12 +681,13 @@ private fun FavoritesTabContent(
                             imageVector = Icons.Default.Favorite,
                             contentDescription = null,
                             modifier = Modifier.size(48.dp),
-                            tint = Color(0xFFEF4444).copy(alpha = 0.4f)
+                            tint = tankColors.statusClosed.copy(alpha = 0.65f)
                         )
                         Text(
                             text = "Noch keine Favoriten",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.semantics { heading() }
                         )
                         Text(
                             text = "Tippe auf das Herz-Symbol bei einer Tankstelle in der Liste, um sie hier für den schnellen Zugriff zu speichern.",
@@ -577,7 +696,8 @@ private fun FavoritesTabContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Button(
-                            onClick = { viewModel.setSelectedTab(0) }
+                            onClick = { viewModel.setSelectedTab(0) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
                             Text("Tankstellen ansehen")
                         }
@@ -585,7 +705,6 @@ private fun FavoritesTabContent(
                 }
             }
         } else {
-            // Find live station information if already fetched
             items(favorites, key = { it.id }) { fav ->
                 val liveStation = state.stations.find { it.id == fav.id } ?: fav
                 StationCard(
@@ -605,6 +724,7 @@ private fun CalculatorAndInfoTabContent(
     state: FuelUiState,
     viewModel: FuelViewModel
 ) {
+    val tankColors = LocalTankColors.current
     var tankVolume by remember { mutableFloatStateOf(50f) }
     val cheapest = state.cheapestPrice ?: when (state.selectedFuel) {
         FuelType.DIESEL -> 2.229
@@ -615,7 +735,7 @@ private fun CalculatorAndInfoTabContent(
     val highest = state.highestPrice ?: (cheapest + 0.12)
     val totalCostMin = (cheapest * tankVolume * 100).roundToInt() / 100.0
     val totalCostMax = (highest * tankVolume * 100).roundToInt() / 100.0
-    val savings = (totalCostMax - totalCostMin * 100).roundToInt() / 100.0
+    val potentialSavings = (totalCostMax - totalCostMin).coerceAtLeast(0.0)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -624,7 +744,13 @@ private fun CalculatorAndInfoTabContent(
     ) {
         item {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (tankColors.isHighContrast) {
+                            Modifier.border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                        } else Modifier
+                    ),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 elevation = CardDefaults.cardElevation(2.dp)
@@ -636,7 +762,8 @@ private fun CalculatorAndInfoTabContent(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.semantics(mergeDescendants = true) { heading() }
                     ) {
                         Icon(
                             imageVector = Icons.Default.Calculate,
@@ -655,7 +782,10 @@ private fun CalculatorAndInfoTabContent(
                     Text(
                         text = "Tankvolumen deines Autos: ${tankVolume.toInt()} Liter",
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        }
                     )
 
                     Slider(
@@ -663,7 +793,12 @@ private fun CalculatorAndInfoTabContent(
                         onValueChange = { tankVolume = (it / 5).roundToInt() * 5f },
                         valueRange = 20f..100f,
                         steps = 15,
-                        modifier = Modifier.testTag("tank_volume_slider")
+                        modifier = Modifier
+                            .semantics {
+                                contentDescription = "Tankvolumen einstellen, aktuell ${tankVolume.toInt()} Liter"
+                                stateDescription = "${tankVolume.toInt()} Liter"
+                            }
+                            .testTag("tank_volume_slider")
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -672,12 +807,21 @@ private fun CalculatorAndInfoTabContent(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column {
+                        Column(
+                            modifier = Modifier.semantics(mergeDescendants = true) {
+                                contentDescription = "Günstigste Tankfüllung: ${String.format(Locale.GERMANY, "%.2f", totalCostMin)} Euro"
+                            }
+                        ) {
                             Text("Günstigste Füllung", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(String.format(Locale.GERMANY, "%.2f €", totalCostMin), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PriceCheapest)
+                            Text(String.format(Locale.GERMANY, "%.2f €", totalCostMin), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = tankColors.priceCheapest)
                         }
 
-                        Column(horizontalAlignment = Alignment.End) {
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            modifier = Modifier.semantics(mergeDescendants = true) {
+                                contentDescription = "Teuerste Tankfüllung: ${String.format(Locale.GERMANY, "%.2f", totalCostMax)} Euro"
+                            }
+                        ) {
                             Text("Teuerste Füllung", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(String.format(Locale.GERMANY, "%.2f €", totalCostMax), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
@@ -687,26 +831,38 @@ private fun CalculatorAndInfoTabContent(
 
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFF10B981).copy(alpha = 0.15f),
-                        modifier = Modifier.fillMaxWidth()
+                        color = tankColors.savingsBg,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                                contentDescription = String.format(
+                                    Locale.GERMANY,
+                                    "Mögliche Ersparnis bis zu %.2f Euro bei %d Litern für %s",
+                                    potentialSavings,
+                                    tankVolume.toInt(),
+                                    state.selectedFuel.displayName
+                                )
+                            }
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
                                 text = "Mögliche Ersparnis beim Tanken:",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color(0xFF10B981)
+                                color = tankColors.savingsText,
+                                fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = String.format(Locale.GERMANY, "bis zu %.2f €", totalCostMax - totalCostMin),
+                                text = String.format(Locale.GERMANY, "bis zu %.2f €", potentialSavings),
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF10B981)
+                                color = tankColors.savingsText
                             )
                             Text(
                                 text = "bei einer einzigen Tankfüllung von ${tankVolume.toInt()}L für ${state.selectedFuel.displayName}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 11.sp
+                                color = tankColors.savingsText.copy(alpha = 0.9f),
+                                fontSize = 12.sp
                             )
                         }
                     }
@@ -718,7 +874,7 @@ private fun CalculatorAndInfoTabContent(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
             ) {
                 Column(
                     modifier = Modifier
@@ -728,7 +884,8 @@ private fun CalculatorAndInfoTabContent(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.semantics(mergeDescendants = true) { heading() }
                     ) {
                         Icon(
                             imageVector = Icons.Default.Info,
@@ -756,10 +913,14 @@ private fun CalculatorAndInfoTabContent(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { viewModel.setShowWebviewDialog(true) },
+                    .defaultMinSize(minHeight = 64.dp)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Barrierefreie Web-Version öffnen"
+                    ) { viewModel.setShowWebviewDialog(true) },
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                 )
             ) {
                 Row(
@@ -802,8 +963,11 @@ private fun CalculatorAndInfoTabContent(
                         }
                     }
 
+                    Spacer(modifier = Modifier.width(8.dp))
+
                     FilledTonalButton(
-                        onClick = { viewModel.setShowWebviewDialog(true) }
+                        onClick = { viewModel.setShowWebviewDialog(true) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text("Öffnen")
                     }
@@ -817,6 +981,7 @@ private fun CalculatorAndInfoTabContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LocationCard(
     locationLabel: String,
@@ -826,23 +991,35 @@ private fun LocationCard(
     onChangeCityClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tankColors = LocalTankColors.current
+
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (tankColors.isHighContrast) {
+                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                } else Modifier
+            ),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
         elevation = CardDefaults.cardElevation(1.dp)
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "${if (isRealGps) "Mein Handy-Standort" else "Ausgewählter Ort"}: $locationLabel"
+                    },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -850,7 +1027,7 @@ private fun LocationCard(
                     modifier = Modifier
                         .size(36.dp)
                         .background(
-                            if (isRealGps) StatusOpen.copy(alpha = 0.15f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                            if (isRealGps) tankColors.statusOpen.copy(alpha = 0.15f) else MaterialTheme.colorScheme.primaryContainer,
                             shape = CircleShape
                         ),
                     contentAlignment = Alignment.Center
@@ -858,7 +1035,7 @@ private fun LocationCard(
                     Icon(
                         imageVector = if (isRealGps) Icons.Default.MyLocation else Icons.Default.LocationOn,
                         contentDescription = null,
-                        tint = if (isRealGps) StatusOpen else MaterialTheme.colorScheme.primary,
+                        tint = if (isRealGps) tankColors.statusOpen else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -877,7 +1054,7 @@ private fun LocationCard(
                             Box(
                                 modifier = Modifier
                                     .size(6.dp)
-                                    .background(StatusOpen, shape = CircleShape)
+                                    .background(tankColors.statusOpen, shape = CircleShape)
                             )
                         }
                     }
@@ -886,43 +1063,54 @@ private fun LocationCard(
                         text = locationLabel,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                // GPS locate button
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 IconButton(
                     onClick = onLocateClick,
-                    modifier = Modifier.testTag("gps_locate_btn")
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("gps_locate_btn")
                 ) {
                     if (isLocating) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .semantics { contentDescription = "GPS-Standort wird ermittelt" },
+                            strokeWidth = 2.dp
+                        )
                     } else {
                         Icon(
                             imageVector = Icons.Default.MyLocation,
-                            contentDescription = "GPS aktualisieren",
+                            contentDescription = "GPS-Standort aktualisieren",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
 
-                // Change City button
                 Button(
                     onClick = onChangeCityClick,
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("change_city_btn")
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("change_city_btn")
                 ) {
-                    Text("Ort wählen", style = MaterialTheme.typography.labelSmall)
+                    Text("Ort wählen", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SearchAndFilterSection(
     searchQuery: String,
@@ -933,6 +1121,8 @@ private fun SearchAndFilterSection(
     onOnlyOpenChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tankColors = LocalTankColors.current
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -940,14 +1130,18 @@ private fun SearchAndFilterSection(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
-            placeholder = { Text("Tankstelle, Marke oder Straße filtern...") },
+            label = { Text("Tankstellen filtern") },
+            placeholder = { Text("Tankstelle, Marke oder Straße...") },
             leadingIcon = {
                 Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchChange("") }) {
-                        Icon(Icons.Default.Clear, contentDescription = "Löschen")
+                    IconButton(
+                        onClick = { onSearchChange("") },
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    ) {
+                        Icon(Icons.Default.Clear, contentDescription = "Suchfilter löschen")
                     }
                 }
             },
@@ -957,16 +1151,15 @@ private fun SearchAndFilterSection(
                 .testTag("station_search_input"),
             shape = RoundedCornerShape(12.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
             )
         )
 
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Sort chip: Price vs Distance
             FilterChip(
                 selected = sortOption == SortOption.PRICE,
                 onClick = {
@@ -983,14 +1176,19 @@ private fun SearchAndFilterSection(
                         modifier = Modifier.size(16.dp)
                     )
                 },
-                modifier = Modifier.testTag("sort_chip"),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .semantics {
+                        contentDescription = "Sortierung umschalten, aktuell: ${sortOption.label}"
+                        stateDescription = sortOption.label
+                    }
+                    .testTag("sort_chip"),
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                     selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
                 )
             )
 
-            // Open now filter
             FilterChip(
                 selected = onlyOpen,
                 onClick = { onOnlyOpenChange(!onlyOpen) },
@@ -1004,10 +1202,15 @@ private fun SearchAndFilterSection(
                         )
                     }
                 },
-                modifier = Modifier.testTag("filter_only_open_chip"),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .semantics {
+                        stateDescription = if (onlyOpen) "Aktiv, nur geöffnete Tankstellen" else "Inaktiv, alle Tankstellen"
+                    }
+                    .testTag("filter_only_open_chip"),
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = StatusOpen.copy(alpha = 0.15f),
-                    selectedLabelColor = StatusOpen
+                    selectedContainerColor = tankColors.statusOpen.copy(alpha = 0.16f),
+                    selectedLabelColor = tankColors.statusOpen
                 )
             )
         }
@@ -1019,10 +1222,12 @@ private fun AttributionFooter(
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
         )
     ) {
         Column(
@@ -1040,8 +1245,8 @@ private fun AttributionFooter(
             Text(
                 text = "Markttransparenzstelle für Kraftstoffe des Bundeskartellamtes",
                 style = MaterialTheme.typography.bodySmall,
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

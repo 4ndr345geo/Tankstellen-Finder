@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -10,8 +11,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,7 +40,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +50,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -57,14 +65,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.FuelType
 import com.example.data.model.Station
-import com.example.ui.theme.FuelDiesel
-import com.example.ui.theme.FuelE10
-import com.example.ui.theme.FuelE5
-import com.example.ui.theme.PriceCheapest
-import com.example.ui.theme.StatusClosed
-import com.example.ui.theme.StatusOpen
+import com.example.ui.theme.LocalTankColors
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StationCard(
     station: Station,
@@ -75,23 +79,46 @@ fun StationCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val tankColors = LocalTankColors.current
     val currentPrice = station.getPriceFor(selectedFuel)
+    val stationDisplayName = station.brand.ifBlank { station.name }
 
-    val cardBorderColor by animateColorAsState(
-        targetValue = if (isCheapest) PriceCheapest else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-        label = "cardBorderColor"
-    )
+    val targetBorderColor = when {
+        isCheapest -> tankColors.priceCheapest
+        tankColors.isHighContrast -> MaterialTheme.colorScheme.outline
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+    }
+
+    val cardBorderColor by if (tankColors.reduceMotion) {
+        androidx.compose.runtime.remember(targetBorderColor) { androidx.compose.runtime.mutableStateOf(targetBorderColor) }
+    } else {
+        animateColorAsState(targetValue = targetBorderColor, label = "cardBorderColor")
+    }
+
+    val spokenStatus = if (station.isOpen) "Geöffnet" else "Geschlossen"
+    val spokenPrice = when {
+        !station.isOpen -> "Geschlossen"
+        currentPrice != null && currentPrice > 0.0 -> String.format(Locale.GERMANY, "%s: %.3f Euro", selectedFuel.displayName, currentPrice)
+        else -> "${selectedFuel.displayName}: Preis nicht verfügbar"
+    }
+    val spokenCheapest = if (isCheapest && currentPrice != null && currentPrice > 0.0) "Bester Preis. " else ""
+    val cardSummaryDescription = "$stationDisplayName, ${station.name}, ${station.fullAddress}. " +
+        "$spokenStatus. Entfernung ${String.format(Locale.GERMANY, "%.1f", station.dist)} Kilometer. " +
+        "$spokenCheapest$spokenPrice."
 
     Card(
         modifier = modifier
             .fillMaxWidth()
             .testTag("station_card_${station.id}")
             .border(
-                width = if (isCheapest) 1.5.dp else 0.5.dp,
+                width = if (isCheapest || tankColors.isHighContrast) 2.dp else 0.75.dp,
                 color = cardBorderColor,
                 shape = RoundedCornerShape(16.dp)
             )
-            .clickable { onSelectStation(station) },
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Details und 30-Tage-Verlauf für $stationDisplayName öffnen"
+            ) { onSelectStation(station) },
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
@@ -108,97 +135,114 @@ fun StationCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Brand pill
-                BrandBadge(brand = station.brand)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = cardSummaryDescription
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BrandBadge(brand = station.brand)
 
-                Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = station.brand.ifBlank { station.name },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Column(modifier = Modifier.weight(1f)) {
+                        FlowRow(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = stationDisplayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
 
-                        if (isCheapest && currentPrice != null && currentPrice > 0.0) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = PriceCheapest.copy(alpha = 0.18f),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, PriceCheapest)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            if (isCheapest && currentPrice != null && currentPrice > 0.0) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = tankColors.priceCheapest.copy(alpha = 0.14f),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, tankColors.priceCheapest)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Star,
-                                        contentDescription = "Günstigste Tankstelle",
-                                        tint = PriceCheapest,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = "Bester Preis",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = PriceCheapest,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Star,
+                                            contentDescription = null,
+                                            tint = tankColors.priceCheapest,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = "Bester Preis",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = tankColors.priceCheapest,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    Text(
-                        text = station.name,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        Text(
+                            text = station.name,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
-                // Favorite button
+                // Favorite button (minimum 48x48dp guaranteed by IconButton)
                 IconButton(
                     onClick = { onToggleFavorite(station) },
-                    modifier = Modifier.testTag("fav_btn_${station.id}")
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics {
+                            stateDescription = if (station.isFavorite) "Als Favorit gespeichert" else "Kein Favorit"
+                            contentDescription = if (station.isFavorite) {
+                                "$stationDisplayName aus Favoriten entfernen"
+                            } else {
+                                "$stationDisplayName zu Favoriten hinzufügen"
+                            }
+                        }
+                        .testTag("fav_btn_${station.id}")
                 ) {
                     Icon(
                         imageVector = if (station.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = if (station.isFavorite) "Aus Favoriten entfernen" else "Zu Favoriten hinzufügen",
-                        tint = if (station.isFavorite) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant
+                        contentDescription = null,
+                        tint = if (station.isFavorite) tankColors.statusClosed else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Middle section: Price highlight + Open/Distance Status
+            // Middle section: Address + Status + Price highlight
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Address & Status
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = station.fullAddress,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    FlowRow(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         StatusIndicator(isOpen = station.isOpen)
@@ -208,13 +252,17 @@ fun StationCard(
                             color = MaterialTheme.colorScheme.surfaceVariant
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        contentDescription = String.format(Locale.GERMANY, "Entfernung %.1f Kilometer", station.dist)
+                                    },
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.DirectionsCar,
-                                    contentDescription = "Entfernung",
+                                    contentDescription = null,
                                     modifier = Modifier.size(12.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -231,7 +279,6 @@ fun StationCard(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                // Price display for selected fuel
                 PriceTag(
                     price = currentPrice,
                     isOpen = station.isOpen,
@@ -246,43 +293,46 @@ fun StationCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (tankColors.isHighContrast) 1f else 0.55f),
                         shape = RoundedCornerShape(8.dp)
                     )
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MiniPriceBadge("Diesel", station.diesel, FuelDiesel, selectedFuel == FuelType.DIESEL)
+                MiniPriceBadge("Diesel", station.diesel, tankColors.fuelDiesel, selectedFuel == FuelType.DIESEL, Modifier.weight(1f))
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(16.dp)
-                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                        .height(18.dp)
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 )
-                MiniPriceBadge("Super E5", station.e5, FuelE5, selectedFuel == FuelType.E5)
+                MiniPriceBadge("Super E5", station.e5, tankColors.fuelE5, selectedFuel == FuelType.E5, Modifier.weight(1f))
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(16.dp)
-                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                        .height(18.dp)
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 )
-                MiniPriceBadge("Super E10", station.e10, FuelE10, selectedFuel == FuelType.E10)
+                MiniPriceBadge("Super E10", station.e10, tankColors.fuelE10, selectedFuel == FuelType.E10, Modifier.weight(1f))
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Actions: Navigation, Details & 30T-Historie, Share
-            Row(
+            // Actions: Navigation, Details & 30T-Historie, Share (48dp touch targets & clear labels)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Navigation button
                 Button(
                     onClick = { launchNavigation(context, station) },
                     modifier = Modifier
-                        .weight(1.2f)
+                        .weight(1f)
+                        .defaultMinSize(minWidth = 104.dp, minHeight = 48.dp)
+                        .semantics {
+                            contentDescription = "Route zu $stationDisplayName in Karten-App starten"
+                        }
                         .testTag("nav_btn_${station.id}"),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -291,24 +341,27 @@ fun StationCard(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Navigation,
-                        contentDescription = "Navigation",
+                        contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Route", style = MaterialTheme.typography.labelLarge)
                 }
 
-                // 30-Day History & Details button
                 FilledTonalButton(
                     onClick = { onSelectStation(station) },
                     modifier = Modifier
-                        .weight(1.4f)
+                        .weight(1.2f)
+                        .defaultMinSize(minWidth = 128.dp, minHeight = 48.dp)
+                        .semantics {
+                            contentDescription = "30-Tage-Preishistorie und Details für $stationDisplayName öffnen"
+                        }
                         .testTag("history_btn_${station.id}"),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ShowChart,
-                        contentDescription = "30-Tage Historie",
+                        contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -317,12 +370,17 @@ fun StationCard(
 
                 FilledTonalIconButton(
                     onClick = { shareStation(context, station, selectedFuel) },
-                    modifier = Modifier.testTag("share_btn_${station.id}"),
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics {
+                            contentDescription = "Preise von $stationDisplayName teilen"
+                        }
+                        .testTag("share_btn_${station.id}"),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Share,
-                        contentDescription = "Preise teilen",
+                        contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -338,8 +396,17 @@ fun PriceTag(
     fuelName: String,
     modifier: Modifier = Modifier
 ) {
+    val tankColors = LocalTankColors.current
+    val spokenText = when {
+        !isOpen -> "$fuelName: Geschlossen"
+        price == null || price <= 0.0 -> "$fuelName: Keine Angabe"
+        else -> String.format(Locale.GERMANY, "%s: %.3f Euro pro Liter", fuelName, price)
+    }
+
     Surface(
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = spokenText
+        },
         shape = RoundedCornerShape(12.dp),
         color = if (isOpen && price != null && price > 0.0) {
             MaterialTheme.colorScheme.primaryContainer
@@ -354,7 +421,11 @@ fun PriceTag(
             Text(
                 text = fuelName,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                color = if (isOpen && price != null && price > 0.0) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 fontWeight = FontWeight.SemiBold
             )
 
@@ -362,7 +433,7 @@ fun PriceTag(
                 Text(
                     text = "Geschlossen",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = StatusClosed,
+                    color = tankColors.statusClosed,
                     fontWeight = FontWeight.Bold
                 )
             } else if (price == null || price <= 0.0) {
@@ -408,27 +479,40 @@ fun MiniPriceBadge(
     label: String,
     price: Double?,
     accentColor: Color,
-    isSelected: Boolean
+    isSelected: Boolean,
+    modifier: Modifier = Modifier
 ) {
+    val spoken = if (price != null && price > 0.0) {
+        String.format(Locale.GERMANY, "%s: %.3f Euro", label, price)
+    } else {
+        "$label: nicht verfügbar"
+    }
+
     Column(
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = spoken
+        },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
             fontSize = 11.sp
         )
         Text(
             text = if (price != null && price > 0.0) {
-                String.format(Locale.GERMANY, "%.2f⁹ €", price)
+                val full = String.format(Locale.US, "%.3f", price)
+                val base = full.substring(0, full.length - 1).replace('.', ',')
+                val ninth = full.last()
+                "$base$ninth €"
             } else {
                 "—"
             },
             style = MaterialTheme.typography.bodySmall,
             color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
             fontSize = 12.sp
         )
     }
@@ -439,22 +523,23 @@ fun BrandBadge(brand: String) {
     val upper = brand.uppercase()
     val (bg, fg) = when {
         upper.contains("ARAL") -> Pair(Color(0xFF003399), Color.White)
-        upper.contains("SHELL") -> Pair(Color(0xFFFFD100), Color(0xFFDD1D21))
+        upper.contains("SHELL") -> Pair(Color(0xFFFFD100), Color(0xFF1E293B))
         upper.contains("JET") -> Pair(Color(0xFFFFEE00), Color(0xFF003087))
-        upper.contains("TOTAL") -> Pair(Color(0xFFE2001A), Color.White)
-        upper.contains("ESSO") -> Pair(Color(0xFFEE1D23), Color.White)
-        upper.contains("HEM") -> Pair(Color(0xFF0072BC), Color(0xFFFFB612))
-        upper.contains("AVIA") -> Pair(Color(0xFFE30613), Color.White)
-        upper.contains("STAR") -> Pair(Color(0xFFD60812), Color.White)
+        upper.contains("TOTAL") -> Pair(Color(0xFFB91C1C), Color.White)
+        upper.contains("ESSO") -> Pair(Color(0xFFB91C1C), Color.White)
+        upper.contains("HEM") -> Pair(Color(0xFF005A9C), Color.White)
+        upper.contains("AVIA") -> Pair(Color(0xFFB91C1C), Color.White)
+        upper.contains("STAR") -> Pair(Color(0xFFB91C1C), Color.White)
         upper.contains("AGIP") || upper.contains("ENI") -> Pair(Color(0xFFFFDD00), Color.Black)
         else -> Pair(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
     }
 
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(40.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(bg),
+            .background(bg)
+            .clearAndSetSemantics {}, // Decorative initials already spoken via station brand text
         contentAlignment = Alignment.Center
     ) {
         val initials = brand.take(2).uppercase().ifBlank { "TS" }
@@ -469,6 +554,7 @@ fun BrandBadge(brand: String) {
 
 @Composable
 fun StatusIndicator(isOpen: Boolean) {
+    val tankColors = LocalTankColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -476,20 +562,26 @@ fun StatusIndicator(isOpen: Boolean) {
         Box(
             modifier = Modifier
                 .size(8.dp)
-                .background(if (isOpen) StatusOpen else StatusClosed, shape = CircleShape)
+                .background(if (isOpen) tankColors.statusOpen else tankColors.statusClosed, shape = CircleShape)
         )
         Text(
             text = if (isOpen) "Geöffnet" else "Geschlossen",
             style = MaterialTheme.typography.labelSmall,
-            color = if (isOpen) StatusOpen else StatusClosed,
-            fontWeight = FontWeight.SemiBold
+            color = if (isOpen) tankColors.statusOpen else tankColors.statusClosed,
+            fontWeight = FontWeight.Bold
         )
     }
 }
 
+private fun hasValidCoordinates(lat: Double, lng: Double): Boolean {
+    return lat.isFinite() && lng.isFinite() &&
+        (lat != 0.0 || lng != 0.0) &&
+        lat in -90.0..90.0 && lng in -180.0..180.0
+}
+
 private fun launchNavigation(context: Context, station: Station) {
     val encodedAddress = Uri.encode("${station.name}, ${station.fullAddress}")
-    val geoUri = if (station.lat != 0.0 && station.lng != 0.0) {
+    val geoUri = if (hasValidCoordinates(station.lat, station.lng)) {
         Uri.parse("geo:${station.lat},${station.lng}?q=${station.lat},${station.lng}($encodedAddress)")
     } else {
         Uri.parse("geo:0,0?q=$encodedAddress")
@@ -505,11 +597,15 @@ private fun launchNavigation(context: Context, station: Station) {
 
     try {
         context.startActivity(chooser)
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         val webUri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode("${station.name}, ${station.fullAddress}"))
-        context.startActivity(Intent(Intent.ACTION_VIEW, webUri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, webUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (_: ActivityNotFoundException) {
+            // No maps or browser app installed
+        }
     }
 }
 
@@ -528,7 +624,11 @@ private fun shareStation(context: Context, station: Station, fuel: FuelType) {
         putExtra(Intent.EXTRA_TEXT, text)
         type = "text/plain"
     }
-    context.startActivity(Intent.createChooser(sendIntent, "Tankstelle teilen").apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    })
+    try {
+        context.startActivity(Intent.createChooser(sendIntent, "Tankstelle teilen").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+    } catch (_: ActivityNotFoundException) {
+        // Ignore if no share handler is available
+    }
 }

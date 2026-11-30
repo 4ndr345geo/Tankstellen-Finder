@@ -1,9 +1,12 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,12 +28,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.PriceCheapest
+import com.example.ui.theme.LocalTankColors
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PriceStatsBanner(
     cheapestPrice: Double?,
@@ -41,9 +48,20 @@ fun PriceStatsBanner(
     modifier: Modifier = Modifier
 ) {
     if (cheapestPrice == null) return
+    val tankColors = LocalTankColors.current
+
+    val cheapestStr = String.format(Locale.GERMANY, "%.3f €", cheapestPrice)
+    val avgStr = averagePrice?.let { String.format(Locale.GERMANY, "%.3f €", it) } ?: "—"
+    val highStr = highestPrice?.let { String.format(Locale.GERMANY, "%.3f €", it) } ?: "—"
 
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (tankColors.isHighContrast) {
+                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                } else Modifier
+            ),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
@@ -55,19 +73,20 @@ fun PriceStatsBanner(
                 .fillMaxWidth()
                 .padding(14.dp)
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.semantics(mergeDescendants = true) { heading() }
                 ) {
                     Icon(
                         imageVector = Icons.Default.TrendingDown,
-                        contentDescription = "Preisübersicht",
-                        tint = PriceCheapest,
+                        contentDescription = null,
+                        tint = tankColors.priceCheapest,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
@@ -78,26 +97,31 @@ fun PriceStatsBanner(
                 }
 
                 if (maxSavings50L != null && maxSavings50L > 0.0) {
+                    val savingsText = String.format(Locale.GERMANY, "bis zu %.2f € sparen (50L)", maxSavings50L)
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFF10B981).copy(alpha = 0.15f)
+                        color = tankColors.savingsBg
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = "Bei 50 Litern bis zu ${String.format(Locale.GERMANY, "%.2f", maxSavings50L)} Euro sparen"
+                                },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Savings,
-                                contentDescription = "Ersparnis",
-                                tint = Color(0xFF10B981),
+                                contentDescription = null,
+                                tint = tankColors.savingsText,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = String.format(Locale.GERMANY, "bis zu %.2f € sparen (50L)", maxSavings50L),
+                                text = savingsText,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF10B981),
+                                color = tankColors.savingsText,
                                 fontSize = 11.sp
                             )
                         }
@@ -114,35 +138,45 @@ fun PriceStatsBanner(
             ) {
                 StatItem(
                     label = "Günstigste",
-                    value = String.format(Locale.GERMANY, "%.3f €", cheapestPrice),
-                    color = PriceCheapest,
-                    isHighlight = true
+                    value = cheapestStr,
+                    spokenValue = String.format(Locale.GERMANY, "Günstigster Preis: %.3f Euro", cheapestPrice),
+                    color = tankColors.priceCheapest,
+                    isHighlight = true,
+                    modifier = Modifier.weight(1f)
                 )
 
                 Box(
                     modifier = Modifier
                         .width(1.dp)
                         .height(28.dp)
-                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 )
 
                 StatItem(
                     label = "Durchschnitt",
-                    value = averagePrice?.let { String.format(Locale.GERMANY, "%.3f €", it) } ?: "—",
-                    color = MaterialTheme.colorScheme.onSurface
+                    value = avgStr,
+                    spokenValue = averagePrice?.let {
+                        String.format(Locale.GERMANY, "Durchschnittspreis: %.3f Euro", it)
+                    } ?: "Durchschnittspreis nicht verfügbar",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
                 )
 
                 Box(
                     modifier = Modifier
                         .width(1.dp)
                         .height(28.dp)
-                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 )
 
                 StatItem(
                     label = "Teuerste",
-                    value = highestPrice?.let { String.format(Locale.GERMANY, "%.3f €", it) } ?: "—",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    value = highStr,
+                    spokenValue = highestPrice?.let {
+                        String.format(Locale.GERMANY, "Teuerster Preis: %.3f Euro", it)
+                    } ?: "Teuerster Preis nicht verfügbar",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -153,10 +187,17 @@ fun PriceStatsBanner(
 private fun StatItem(
     label: String,
     value: String,
+    spokenValue: String,
     color: Color,
-    isHighlight: Boolean = false
+    isHighlight: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = spokenValue
+        }
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,

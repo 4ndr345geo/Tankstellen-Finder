@@ -8,25 +8,33 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ShowChart
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.TrendingDown
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,21 +53,21 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.FuelType
-import com.example.data.model.PriceHistoryPoint
 import com.example.data.model.StationPriceHistory
-import com.example.ui.theme.FuelDiesel
-import com.example.ui.theme.FuelE10
-import com.example.ui.theme.FuelE5
-import com.example.ui.theme.PriceCheapest
-import com.example.ui.theme.StatusClosed
-import com.example.ui.theme.StatusOpen
+import com.example.ui.theme.LocalTankColors
 import java.util.Locale
-import kotlin.math.abs
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PriceHistoryChart(
     history: StationPriceHistory,
@@ -67,22 +75,40 @@ fun PriceHistoryChart(
     onFuelChange: (FuelType) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedPointIndex by remember(history) { mutableStateOf<Int?>(null) }
+    val tankColors = LocalTankColors.current
     val points = history.points
     if (points.isEmpty()) return
 
+    var selectedPointIndex by remember(history) { mutableStateOf(points.size - 1) }
+    var localShowTable by remember(tankColors.showDataTables) { mutableStateOf(tankColors.showDataTables) }
+
     val fuelColor = when (selectedFuel) {
-        FuelType.DIESEL -> FuelDiesel
-        FuelType.E5 -> FuelE5
-        FuelType.E10 -> FuelE10
+        FuelType.DIESEL -> tankColors.fuelDiesel
+        FuelType.E5 -> tankColors.fuelE5
+        FuelType.E10 -> tankColors.fuelE10
         FuelType.ALL -> MaterialTheme.colorScheme.primary
     }
 
-    val activePoint = selectedPointIndex?.let { points.getOrNull(it) } ?: points.last()
+    val safeIdx = selectedPointIndex.coerceIn(0, points.size - 1)
+    val activePoint = points[safeIdx]
+    val diff = history.priceDiff30Days
+    val isDrop = diff <= 0
+    val trendColor = if (isDrop) tankColors.statusOpen else tankColors.statusClosed
+
+    val chartSummary = "30-Tage Preisverlauf für ${selectedFuel.displayName}. " +
+        "Tiefstpreis ${String.format(Locale.GERMANY, "%.3f", history.minPrice)} Euro, " +
+        "Durchschnitt ${String.format(Locale.GERMANY, "%.3f", history.avgPrice)} Euro, " +
+        "Höchstpreis ${String.format(Locale.GERMANY, "%.3f", history.maxPrice)} Euro. " +
+        "Trend: ${String.format(Locale.GERMANY, "%+.1f", diff * 100)} Cent."
 
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (tankColors.isHighContrast) {
+                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                } else Modifier
+            )
             .testTag("price_history_card"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -93,19 +119,19 @@ fun PriceHistoryChart(
                 .fillMaxWidth()
                 .padding(16.dp)
         ) {
-            // Header with title and 30-day tag
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.semantics(mergeDescendants = true) { heading() }
                 ) {
                     Icon(
                         imageVector = Icons.Default.ShowChart,
-                        contentDescription = "Preishistorie",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )
@@ -116,18 +142,18 @@ fun PriceHistoryChart(
                     )
                 }
 
-                // Trend badge
-                val diff = history.priceDiff30Days
-                val isDrop = diff <= 0
-                val trendColor = if (isDrop) StatusOpen else StatusClosed
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = trendColor.copy(alpha = 0.15f)
+                    color = trendColor.copy(alpha = 0.14f)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = String.format(Locale.GERMANY, "30-Tage Trend: %+.1f Cent", diff * 100)
+                            },
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(
                             imageVector = if (isDrop) Icons.Default.TrendingDown else Icons.Default.TrendingUp,
@@ -148,73 +174,120 @@ fun PriceHistoryChart(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Fuel Selector chips: [Super E5] [Super E10] [Diesel]
+            // Fuel Selector chips with 48dp minimum height
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 listOf(FuelType.E5, FuelType.E10, FuelType.DIESEL).forEach { fuel ->
                     val isSelected = selectedFuel == fuel
+                    val chipBg = when (fuel) {
+                        FuelType.E5 -> tankColors.fuelE5
+                        FuelType.E10 -> tankColors.fuelE10
+                        FuelType.DIESEL -> tankColors.fuelDiesel
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    val chipTextOnSelected = if ((0.299f * chipBg.red + 0.587f * chipBg.green + 0.114f * chipBg.blue) > 0.6f) {
+                        Color.Black
+                    } else Color.White
+
                     FilterChip(
                         selected = isSelected,
                         onClick = { onFuelChange(fuel) },
                         label = { Text(fuel.displayName, fontSize = 12.sp) },
                         modifier = Modifier
                             .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .semantics {
+                                stateDescription = if (isSelected) "Ausgewählt" else "Nicht ausgewählt"
+                            }
                             .testTag("chart_fuel_${fuel.apiParam}"),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = when (fuel) {
-                                FuelType.E5 -> FuelE5
-                                FuelType.E10 -> FuelE10
-                                FuelType.DIESEL -> FuelDiesel
-                                else -> MaterialTheme.colorScheme.primary
-                            },
-                            selectedLabelColor = Color.White
+                            selectedContainerColor = chipBg,
+                            selectedLabelColor = chipTextOnSelected
                         )
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Active / Hovered Point Details Banner
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = activePoint.fullDateFormatted,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = if (activePoint.dayOffset == 0) "Aktueller Preis" else "Tagesdurchschnitt",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    Text(
-                        text = String.format(Locale.GERMANY, "%.3f €", activePoint.price),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = fuelColor
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Canvas Chart
+            // Active / Hovered Point Details Banner with prev/next step controls (accessible alternative to touch-dragging)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (tankColors.isHighContrast) 1f else 0.6f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { if (safeIdx > 0) selectedPointIndex = safeIdx - 1 },
+                        enabled = safeIdx > 0,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("chart_prev_day_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Vorheriger Tag"
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp)
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                                contentDescription = "${activePoint.fullDateFormatted}: ${String.format(Locale.GERMANY, "%.3f", activePoint.price)} Euro"
+                            },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = activePoint.fullDateFormatted,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (activePoint.dayOffset == 0) "Aktueller Preis" else "Tagesdurchschnitt",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+
+                        Text(
+                            text = String.format(Locale.GERMANY, "%.3f €", activePoint.price),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = fuelColor
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { if (safeIdx < points.size - 1) selectedPointIndex = safeIdx + 1 },
+                        enabled = safeIdx < points.size - 1,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("chart_next_day_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Nächster Tag"
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Canvas Chart with explicit accessibility description
             val minP = history.minPrice - 0.015
             val maxP = history.maxPrice + 0.015
             val rangeP = (maxP - minP).coerceAtLeast(0.04)
@@ -223,6 +296,9 @@ fun PriceHistoryChart(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(180.dp)
+                    .semantics {
+                        contentDescription = chartSummary
+                    }
                     .pointerInput(points) {
                         detectTapGestures { offset ->
                             val fraction = (offset.x / size.width).coerceIn(0f, 1f)
@@ -246,12 +322,11 @@ fun PriceHistoryChart(
                     val paddingBottom = 20.dp.toPx()
                     val chartHeight = h - paddingBottom
 
-                    // Draw 3 subtle horizontal gridlines
                     val gridSteps = 3
                     for (step in 0..gridSteps) {
                         val y = (chartHeight / gridSteps) * step
                         drawLine(
-                            color = Color.Gray.copy(alpha = 0.2f),
+                            color = Color.Gray.copy(alpha = 0.28f),
                             start = Offset(0f, y),
                             end = Offset(w, y),
                             strokeWidth = 1.dp.toPx(),
@@ -259,11 +334,9 @@ fun PriceHistoryChart(
                         )
                     }
 
-                    // Build line and fill path
                     val path = Path()
                     val fillPath = Path()
-
-                    val stepX = w / (points.size - 1).toFloat()
+                    val stepX = w / (points.size - 1).coerceAtLeast(1).toFloat()
 
                     fun getY(price: Double): Float {
                         val normalized = ((price - minP) / rangeP).coerceIn(0.0, 1.0)
@@ -287,37 +360,30 @@ fun PriceHistoryChart(
                         }
                     }
 
-                    // Close fill path
                     fillPath.lineTo(w, chartHeight)
                     fillPath.close()
 
-                    // Draw area gradient under the curve
                     drawPath(
                         path = fillPath,
                         brush = Brush.verticalGradient(
-                            colors = listOf(fuelColor.copy(alpha = 0.35f), fuelColor.copy(alpha = 0.02f)),
+                            colors = listOf(fuelColor.copy(alpha = 0.3f), fuelColor.copy(alpha = 0.02f)),
                             startY = 0f,
                             endY = chartHeight
                         )
                     )
 
-                    // Draw curve line
                     drawPath(
                         path = path,
                         color = fuelColor,
-                        style = Stroke(
-                            width = 3.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
                     )
 
-                    // Highlight min and max points
                     history.minPricePoint?.let { minPt ->
                         val idx = points.indexOf(minPt)
                         if (idx >= 0) {
                             val x = idx * stepX
                             val y = getY(minPt.price)
-                            drawCircle(color = StatusOpen, radius = 5.dp.toPx(), center = Offset(x, y))
+                            drawCircle(color = tankColors.statusOpen, radius = 5.dp.toPx(), center = Offset(x, y))
                             drawCircle(color = Color.White, radius = 2.dp.toPx(), center = Offset(x, y))
                         }
                     }
@@ -327,51 +393,42 @@ fun PriceHistoryChart(
                         if (idx >= 0) {
                             val x = idx * stepX
                             val y = getY(maxPt.price)
-                            drawCircle(color = StatusClosed, radius = 5.dp.toPx(), center = Offset(x, y))
+                            drawCircle(color = tankColors.statusClosed, radius = 5.dp.toPx(), center = Offset(x, y))
                             drawCircle(color = Color.White, radius = 2.dp.toPx(), center = Offset(x, y))
                         }
                     }
 
-                    // Draw selected vertical scrubber indicator if active
-                    val activeIdx = selectedPointIndex ?: (points.size - 1)
-                    val activeX = activeIdx * stepX
-                    val activeY = getY(points[activeIdx].price)
+                    val activeX = safeIdx * stepX
+                    val activeY = getY(points[safeIdx].price)
 
                     drawLine(
-                        color = fuelColor.copy(alpha = 0.8f),
+                        color = fuelColor.copy(alpha = 0.85f),
                         start = Offset(activeX, 0f),
                         end = Offset(activeX, chartHeight),
                         strokeWidth = 1.5.dp.toPx(),
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
                     )
-
-                    drawCircle(
-                        color = Color.White,
-                        radius = 6.dp.toPx(),
-                        center = Offset(activeX, activeY)
-                    )
-                    drawCircle(
-                        color = fuelColor,
-                        radius = 4.dp.toPx(),
-                        center = Offset(activeX, activeY)
-                    )
+                    drawCircle(color = Color.White, radius = 6.dp.toPx(), center = Offset(activeX, activeY))
+                    drawCircle(color = fuelColor, radius = 4.dp.toPx(), center = Offset(activeX, activeY))
                 }
             }
 
-            // X-Axis date labels (4 ticks across the 30-day window)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(points.first().dateLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(points[9].dateLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(points[19].dateLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (points.size > 9) {
+                    Text(points[9].dateLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (points.size > 19) {
+                    Text(points[19].dateLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Text(points.last().dateLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 3-Metric Summary below chart: Min, Avg, Max
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -380,22 +437,85 @@ fun PriceHistoryChart(
                     title = "30T-Tiefstpreis",
                     value = String.format(Locale.GERMANY, "%.3f €", history.minPrice),
                     date = history.minPricePoint?.dateLabel ?: "",
-                    color = StatusOpen
+                    color = tankColors.statusOpen,
+                    modifier = Modifier.weight(1f)
                 )
 
                 SummaryMetric(
                     title = "30T-Durchschnitt",
                     value = String.format(Locale.GERMANY, "%.3f €", history.avgPrice),
                     date = "30 Tage",
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
                 )
 
                 SummaryMetric(
                     title = "30T-Höchstpreis",
                     value = String.format(Locale.GERMANY, "%.3f €", history.maxPrice),
                     date = history.maxPricePoint?.dateLabel ?: "",
-                    color = StatusClosed
+                    color = tankColors.statusClosed,
+                    modifier = Modifier.weight(1f)
                 )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedButton(
+                onClick = { localShowTable = !localShowTable },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("toggle_30d_table_btn"),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.TableChart,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (localShowTable) "Wertetabelle ausblenden" else "Alle 30 Tage als Tabelle anzeigen")
+            }
+
+            if (localShowTable) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "30-Tage Preisliste (${selectedFuel.displayName})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    points.reversed().forEach { pt ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = "${pt.fullDateFormatted}: ${String.format(Locale.GERMANY, "%.3f", pt.price)} Euro"
+                                },
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = pt.fullDateFormatted,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = String.format(Locale.GERMANY, "%.3f €", pt.price),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -406,14 +526,20 @@ private fun SummaryMetric(
     title: String,
     value: String,
     date: String,
-    color: Color
+    color: Color,
+    modifier: Modifier = Modifier
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = "$title: $value${if (date.isNotBlank()) " am $date" else ""}"
+        },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 10.sp
+            fontSize = 11.sp
         )
         Text(
             text = value,
@@ -425,8 +551,8 @@ private fun SummaryMetric(
             Text(
                 text = date,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                fontSize = 10.sp
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 11.sp
             )
         }
     }

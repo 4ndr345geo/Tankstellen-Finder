@@ -32,9 +32,7 @@ data class FuelUiState(
     val isGpsLocating: Boolean = false,
     val errorMessage: String? = null,
     val selectedTab: Int = 0,
-    val customApiKey: String = "",
     val isUsingCustomKey: Boolean = false,
-    val showApiKeyDialog: Boolean = false,
     val showCityPickerDialog: Boolean = false,
     val showSavingsCalculator: Boolean = false,
     val selectedStationForDetail: Station? = null,
@@ -43,7 +41,9 @@ data class FuelUiState(
     val selectedStatState: com.example.data.model.FederalState = com.example.data.model.FederalState.TH,
     val selectedStatFuel: FuelType = FuelType.E5,
     val twelveMonthHistory: com.example.data.model.TwelveMonthHistory? = null,
-    val showWebviewDialog: Boolean = false
+    val showWebviewDialog: Boolean = false,
+    val showAccessibilityDialog: Boolean = false,
+    val accessibilitySettings: com.example.ui.theme.AccessibilitySettings = com.example.ui.theme.AccessibilitySettings()
 ) {
     val filteredStations: List<Station>
         get() {
@@ -100,11 +100,12 @@ class FuelViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = FuelRepository(application)
     private val locationProvider = LocationProvider(application)
+    private val accessibilityPrefs = com.example.ui.theme.AccessibilityPreferences(application)
 
     private val _uiState = MutableStateFlow(
         FuelUiState(
-            customApiKey = repository.getApiKey(),
-            isUsingCustomKey = repository.isUsingCustomKey()
+            isUsingCustomKey = repository.isUsingCustomKey(),
+            accessibilitySettings = accessibilityPrefs.load()
         )
     )
     val uiState: StateFlow<FuelUiState> = _uiState.asStateFlow()
@@ -218,10 +219,6 @@ class FuelViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setShowApiKeyDialog(show: Boolean) {
-        _uiState.update { it.copy(showApiKeyDialog = show) }
-    }
-
     fun setShowCityPickerDialog(show: Boolean) {
         _uiState.update { it.copy(showCityPickerDialog = show) }
     }
@@ -230,16 +227,13 @@ class FuelViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(showWebviewDialog = show) }
     }
 
-    fun saveApiKey(apiKey: String) {
-        repository.saveCustomApiKey(apiKey)
-        _uiState.update {
-            it.copy(
-                customApiKey = repository.getApiKey(),
-                isUsingCustomKey = repository.isUsingCustomKey(),
-                showApiKeyDialog = false
-            )
-        }
-        fetchStations()
+    fun setShowAccessibilityDialog(show: Boolean) {
+        _uiState.update { it.copy(showAccessibilityDialog = show) }
+    }
+
+    fun updateAccessibilitySettings(settings: com.example.ui.theme.AccessibilitySettings) {
+        accessibilityPrefs.save(settings)
+        _uiState.update { it.copy(accessibilitySettings = settings) }
     }
 
     fun toggleFavorite(station: Station) {

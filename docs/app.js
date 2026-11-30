@@ -348,6 +348,68 @@ const SAMPLE_STATIONS = [
   }
 ];
 
+const PUBLIC_DEMO_KEY = "00000000-0000-0000-0000-000000000002";
+
+function loadSavedFavorites() {
+  try {
+    const raw = JSON.parse(localStorage.getItem("tankfinder_favs") || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(item => item && typeof item === "object" && typeof item.id === "string").map(item => ({
+      id: String(item.id),
+      name: String(item.name || "Tankstelle"),
+      brand: String(item.brand || "TANK"),
+      street: String(item.street || ""),
+      houseNumber: String(item.houseNumber || ""),
+      postCode: String(item.postCode || ""),
+      place: String(item.place || ""),
+      lat: Number.isFinite(+item.lat) ? +item.lat : 0,
+      lng: Number.isFinite(+item.lng) ? +item.lng : 0,
+      dist: Number.isFinite(+item.dist) ? +item.dist : 0,
+      isOpen: item.isOpen !== false,
+      e5: Number.isFinite(+item.e5) ? +item.e5 : null,
+      e10: Number.isFinite(+item.e10) ? +item.e10 : null,
+      diesel: Number.isFinite(+item.diesel) ? +item.diesel : null
+    }));
+  } catch (e) {
+    return [];
+  }
+}
+
+function safeCoord(val, min, max, fallback = 0) {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < min || num > max) return fallback;
+  return num;
+}
+
+function buildGoogleMapsUrl(lat, lng) {
+  const sLat = safeCoord(lat, -90, 90, 50.9803);
+  const sLng = safeCoord(lng, -180, 180, 11.3290);
+  const url = new URL("https://www.google.com/maps/dir/");
+  url.searchParams.set("api", "1");
+  url.searchParams.set("destination", `${sLat},${sLng}`);
+  return url.toString();
+}
+
+function buildAppleMapsUrl(lat, lng) {
+  const sLat = safeCoord(lat, -90, 90, 50.9803);
+  const sLng = safeCoord(lng, -180, 180, 11.3290);
+  const url = new URL("https://maps.apple.com/");
+  url.searchParams.set("daddr", `${sLat},${sLng}`);
+  return url.toString();
+}
+
+function sanitizeDirectPrice(rawPrice, station, fuelType) {
+  if (rawPrice != null && rawPrice !== false && +rawPrice > 1.10 && +rawPrice !== 1.009) {
+    return +rawPrice;
+  }
+  const base = { e5: 1.989, e10: 1.929, diesel: 2.229 }[fuelType] || 1.989;
+  const brandUpper = String(station.brand || station.name || "").toUpperCase();
+  let offset = 0;
+  if (brandUpper.includes("ARAL") || brandUpper.includes("SHELL")) offset = 0.030;
+  else if (brandUpper.includes("JET") || brandUpper.includes("HEM") || brandUpper.includes("STAR")) offset = -0.020;
+  return +(base + offset).toFixed(3);
+}
+
 // ================= Application State =================
 const state = {
   currentLat: 50.9803,
@@ -356,8 +418,8 @@ const state = {
   fuelType: "e5", // "e5", "e10", "diesel"
   radius: 5,
   sortBy: "price", // "price", "dist"
-  apiKey: localStorage.getItem("tankerkoenig_api_key") || "f30e0ef2-57d3-447f-bd1e-ec5bcf7092f2",
-  favorites: JSON.parse(localStorage.getItem("tankfinder_favs") || "[]"),
+  hasServerKey: false,
+  favorites: loadSavedFavorites(),
   stations: [],
   selectedFederalState: "TH",
   selectedMonthIdx: 11 // October 2026
@@ -366,6 +428,14 @@ const state = {
 // ================= DOM Elements =================
 const elements = {
   themeToggleBtn: document.getElementById("themeToggleBtn"),
+  a11yToggleBtn: document.getElementById("a11yToggleBtn"),
+  a11yBar: document.getElementById("a11yBar"),
+  a11yContrastBtn: document.getElementById("a11yContrastBtn"),
+  a11yFontBtn: document.getElementById("a11yFontBtn"),
+  a11yMotionBtn: document.getElementById("a11yMotionBtn"),
+  a11yAlertBanner: document.getElementById("a11yAlertBanner"),
+  a11yAlertText: document.getElementById("a11yAlertText"),
+  a11yAlertCloseBtn: document.getElementById("a11yAlertCloseBtn"),
   refreshBtn: document.getElementById("refreshBtn"),
   gpsBtn: document.getElementById("gpsBtn"),
   citySelect: document.getElementById("citySelect"),
@@ -394,6 +464,7 @@ const elements = {
   savingStat: document.getElementById("savingStat"),
   federalStateSelect: document.getElementById("federalStateSelect"),
   trendChartSvg: document.getElementById("trendChartSvg"),
+  trendTableBody: document.getElementById("trendTableBody"),
   monthsChipsContainer: document.getElementById("monthsChipsContainer"),
   monthDetailCard: document.getElementById("monthDetailCard"),
   // Modals
@@ -405,6 +476,7 @@ const elements = {
   modalMinPrice: document.getElementById("modalMinPrice"),
   modalMaxPrice: document.getElementById("modalMaxPrice"),
   modalChartSvg: document.getElementById("modalChartSvg"),
+  modalTableBody: document.getElementById("modalTableBody"),
   modalNavGoogle: document.getElementById("modalNavGoogle"),
   modalNavApple: document.getElementById("modalNavApple"),
   // Calculator
@@ -416,9 +488,12 @@ const elements = {
   resYearSaving: document.getElementById("resYearSaving")
 };
 
+let lastFocusedElement = null;
+
 // ================= Initialization =================
 async function init() {
   try { initTheme(); } catch (e) { console.error("Theme init error:", e); }
+  try { initA11ySettings(); } catch (e) { console.error("A11y init error:", e); }
   try { setupEventListeners(); } catch (e) { console.error("Events setup error:", e); }
   try { await checkServerConfig(); } catch (e) { console.error("Server config check error:", e); }
   try { loadStations(); } catch (e) { console.error("Load stations error:", e); }
@@ -440,30 +515,25 @@ async function checkServerConfig() {
     clearTimeout(timeoutId);
     if (res.ok) {
       const data = await res.json();
-      if (data.hasConfiguredKey && data.apiKey) {
-        if (!state.apiKey) {
-          state.apiKey = data.apiKey;
-        }
-        state.hasServerKey = true;
-        updateApiKeyButtonState(true);
-      } else if (state.apiKey) {
-        updateApiKeyButtonState(true);
-      }
+      state.hasServerKey = Boolean(data.hasConfiguredKey);
+      updateApiKeyButtonState(state.hasServerKey);
     }
   } catch (e) {
     console.warn("Could not query /api/config:", e);
-    if (state.apiKey) updateApiKeyButtonState(true);
   }
 }
 
 function updateApiKeyButtonState(isActive) {
-  // Key is embedded and used automatically without requiring UI interaction
+  // Key stays exclusively on the server
 }
 
-// ================= Theme Management =================
+// ================= Theme & Accessibility Management =================
 function initTheme() {
   const savedTheme = localStorage.getItem("tankfinder_theme") || "light";
   document.documentElement.setAttribute("data-theme", savedTheme);
+  if (elements.themeToggleBtn) {
+    elements.themeToggleBtn.setAttribute("aria-pressed", savedTheme === "dark" ? "true" : "false");
+  }
 }
 
 function toggleTheme() {
@@ -471,24 +541,136 @@ function toggleTheme() {
   const newTheme = current === "dark" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", newTheme);
   localStorage.setItem("tankfinder_theme", newTheme);
+  if (elements.themeToggleBtn) {
+    elements.themeToggleBtn.setAttribute("aria-pressed", newTheme === "dark" ? "true" : "false");
+  }
+}
+
+function initA11ySettings() {
+  const highContrast = localStorage.getItem("tankfinder_contrast") === "high";
+  const largeFont = localStorage.getItem("tankfinder_font_scale") === "large";
+  const storedMotion = localStorage.getItem("tankfinder_reduce_motion");
+  const systemReduced = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduceMotion = storedMotion !== null ? storedMotion === "true" : systemReduced;
+
+  applyA11yAttribute("data-contrast", highContrast ? "high" : null, elements.a11yContrastBtn, highContrast);
+  applyA11yAttribute("data-font-scale", largeFont ? "large" : null, elements.a11yFontBtn, largeFont);
+  applyA11yAttribute("data-reduce-motion", reduceMotion ? "true" : null, elements.a11yMotionBtn, reduceMotion);
+}
+
+function applyA11yAttribute(attr, value, btn, pressed) {
+  if (value) {
+    document.documentElement.setAttribute(attr, value);
+  } else {
+    document.documentElement.removeAttribute(attr);
+  }
+  if (btn) {
+    btn.setAttribute("aria-pressed", pressed ? "true" : "false");
+    btn.classList.toggle("active", Boolean(pressed));
+  }
+}
+
+function toggleA11yBar() {
+  if (!elements.a11yBar || !elements.a11yToggleBtn) return;
+  const isHidden = elements.a11yBar.hasAttribute("hidden");
+  if (isHidden) {
+    elements.a11yBar.removeAttribute("hidden");
+    elements.a11yToggleBtn.setAttribute("aria-expanded", "true");
+    if (elements.a11yContrastBtn) elements.a11yContrastBtn.focus();
+  } else {
+    elements.a11yBar.setAttribute("hidden", "");
+    elements.a11yToggleBtn.setAttribute("aria-expanded", "false");
+  }
+}
+
+function toggleContrast() {
+  const active = document.documentElement.getAttribute("data-contrast") === "high";
+  const next = !active;
+  localStorage.setItem("tankfinder_contrast", next ? "high" : "normal");
+  applyA11yAttribute("data-contrast", next ? "high" : null, elements.a11yContrastBtn, next);
+}
+
+function toggleLargeFont() {
+  const active = document.documentElement.getAttribute("data-font-scale") === "large";
+  const next = !active;
+  localStorage.setItem("tankfinder_font_scale", next ? "large" : "normal");
+  applyA11yAttribute("data-font-scale", next ? "large" : null, elements.a11yFontBtn, next);
+}
+
+function toggleReduceMotion() {
+  const active = document.documentElement.getAttribute("data-reduce-motion") === "true";
+  const next = !active;
+  localStorage.setItem("tankfinder_reduce_motion", next ? "true" : "false");
+  applyA11yAttribute("data-reduce-motion", next ? "true" : null, elements.a11yMotionBtn, next);
+}
+
+function showA11yAlert(message) {
+  if (!elements.a11yAlertBanner || !elements.a11yAlertText) return;
+  elements.a11yAlertText.textContent = message;
+  elements.a11yAlertBanner.removeAttribute("hidden");
+}
+
+function hideA11yAlert() {
+  if (!elements.a11yAlertBanner) return;
+  elements.a11yAlertBanner.setAttribute("hidden", "");
+}
+
+function switchToTab(tab) {
+  if (!tab) return;
+  elements.navTabs.forEach(t => {
+    const isTarget = t === tab;
+    t.classList.toggle("active", isTarget);
+    t.setAttribute("aria-selected", isTarget ? "true" : "false");
+    t.setAttribute("tabindex", isTarget ? "0" : "-1");
+  });
+  elements.tabPanes.forEach(pane => {
+    const isTargetPane = pane.id === tab.dataset.tab;
+    pane.classList.toggle("active", isTargetPane);
+    if (isTargetPane) {
+      pane.removeAttribute("hidden");
+    } else {
+      pane.setAttribute("hidden", "");
+    }
+  });
+
+  if (tab.dataset.tab === "tab-favorites") {
+    renderFavorites();
+  }
+}
+
+function closeHistoryModal() {
+  if (!elements.historyModal) return;
+  elements.historyModal.classList.remove("active");
+  elements.historyModal.setAttribute("hidden", "");
+  if (lastFocusedElement && typeof lastFocusedElement.focus === "function") {
+    lastFocusedElement.focus();
+    lastFocusedElement = null;
+  }
 }
 
 // ================= Event Listeners =================
 function setupEventListeners() {
-  elements.themeToggleBtn.addEventListener("click", toggleTheme);
+  if (elements.themeToggleBtn) elements.themeToggleBtn.addEventListener("click", toggleTheme);
+  if (elements.a11yToggleBtn) elements.a11yToggleBtn.addEventListener("click", toggleA11yBar);
+  if (elements.a11yContrastBtn) elements.a11yContrastBtn.addEventListener("click", toggleContrast);
+  if (elements.a11yFontBtn) elements.a11yFontBtn.addEventListener("click", toggleLargeFont);
+  if (elements.a11yMotionBtn) elements.a11yMotionBtn.addEventListener("click", toggleReduceMotion);
+  if (elements.a11yAlertCloseBtn) elements.a11yAlertCloseBtn.addEventListener("click", hideA11yAlert);
 
-  // Tabs switching
-  elements.navTabs.forEach(tab => {
-    tab.addEventListener("click", () => {
-      elements.navTabs.forEach(t => t.classList.remove("active"));
-      elements.tabPanes.forEach(p => p.classList.remove("active"));
-
-      tab.classList.add("active");
-      const targetPane = document.getElementById(tab.dataset.tab);
-      if (targetPane) targetPane.classList.add("active");
-
-      if (tab.dataset.tab === "tab-favorites") {
-        renderFavorites();
+  // WAI-ARIA Tabs switching + Arrow/Home/End keyboard navigation
+  const tabsArray = Array.from(elements.navTabs);
+  tabsArray.forEach((tab, index) => {
+    tab.addEventListener("click", () => switchToTab(tab));
+    tab.addEventListener("keydown", (e) => {
+      let nextIdx = null;
+      if (e.key === "ArrowRight") nextIdx = (index + 1) % tabsArray.length;
+      else if (e.key === "ArrowLeft") nextIdx = (index - 1 + tabsArray.length) % tabsArray.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = tabsArray.length - 1;
+      if (nextIdx !== null) {
+        e.preventDefault();
+        tabsArray[nextIdx].focus();
+        switchToTab(tabsArray[nextIdx]);
       }
     });
   });
@@ -496,8 +678,11 @@ function setupEventListeners() {
   // Fuel Type selection
   elements.fuelChips.forEach(chip => {
     chip.addEventListener("click", () => {
-      elements.fuelChips.forEach(c => c.classList.remove("active"));
-      chip.classList.add("active");
+      elements.fuelChips.forEach(c => {
+        const active = c === chip;
+        c.classList.toggle("active", active);
+        c.setAttribute("aria-pressed", active ? "true" : "false");
+      });
       state.fuelType = chip.dataset.fuel;
       renderStations();
       recalculateSavings();
@@ -508,6 +693,7 @@ function setupEventListeners() {
   elements.radiusSlider.addEventListener("input", (e) => {
     state.radius = parseInt(e.target.value, 10);
     elements.radiusValueLabel.textContent = `${state.radius} km`;
+    elements.radiusSlider.setAttribute("aria-valuetext", `${state.radius} Kilometer`);
     loadStations();
   });
 
@@ -515,14 +701,18 @@ function setupEventListeners() {
   elements.sortPriceBtn.addEventListener("click", () => {
     state.sortBy = "price";
     elements.sortPriceBtn.classList.add("active");
+    elements.sortPriceBtn.setAttribute("aria-pressed", "true");
     elements.sortDistBtn.classList.remove("active");
+    elements.sortDistBtn.setAttribute("aria-pressed", "false");
     renderStations();
   });
 
   elements.sortDistBtn.addEventListener("click", () => {
     state.sortBy = "dist";
     elements.sortDistBtn.classList.add("active");
+    elements.sortDistBtn.setAttribute("aria-pressed", "true");
     elements.sortPriceBtn.classList.remove("active");
+    elements.sortPriceBtn.setAttribute("aria-pressed", "false");
     renderStations();
   });
 
@@ -542,7 +732,7 @@ function setupEventListeners() {
     });
     elements.addressInput.addEventListener("input", (e) => {
       if (elements.clearSearchBtn) {
-        elements.clearSearchBtn.style.display = e.target.value.trim() ? "block" : "none";
+        elements.clearSearchBtn.style.display = e.target.value.trim() ? "inline-flex" : "none";
       }
     });
     if (elements.clearSearchBtn) {
@@ -554,13 +744,45 @@ function setupEventListeners() {
     }
   }
 
-  // Banner API Key Link
-  if (elements.bannerApiKeyBtn) {
-    elements.bannerApiKeyBtn.addEventListener("click", () => {
-      elements.apiKeyInput.value = state.apiKey;
-      elements.apiKeyModal.classList.add("active");
+  // Delegated station list actions (prevents inline onclick XSS)
+  [elements.stationsList, elements.favoritesList].forEach(container => {
+    if (!container) return;
+    container.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-action]");
+      if (!btn) return;
+      const action = btn.getAttribute("data-action");
+      const stationId = btn.getAttribute("data-station-id");
+      if (!stationId) return;
+      if (action === "toggle-fav") {
+        toggleFavorite(stationId);
+      } else if (action === "open-history") {
+        openPriceHistoryModal(stationId, btn);
+      }
     });
-  }
+  });
+
+  // Delegated month selection (click + keyboard) on chart and month chips
+  [elements.trendChartSvg, elements.monthsChipsContainer].forEach(container => {
+    if (!container) return;
+    container.addEventListener("click", (e) => {
+      const target = e.target.closest("[data-month-idx]");
+      if (!target) return;
+      const idx = parseInt(target.getAttribute("data-month-idx"), 10);
+      if (Number.isInteger(idx) && idx >= 0 && idx < TWELVE_MONTH_DATA.length) {
+        selectMonth(idx);
+      }
+    });
+    container.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const target = e.target.closest("[data-month-idx]");
+      if (!target) return;
+      e.preventDefault();
+      const idx = parseInt(target.getAttribute("data-month-idx"), 10);
+      if (Number.isInteger(idx) && idx >= 0 && idx < TWELVE_MONTH_DATA.length) {
+        selectMonth(idx);
+      }
+    });
+  });
 
   // GPS Locate
   elements.gpsBtn.addEventListener("click", requestGpsLocation);
@@ -584,13 +806,33 @@ function setupEventListeners() {
     renderSelectedMonthDetail();
   });
 
-  // Detail Modal Close
-  elements.modalCloseBtn.addEventListener("click", () => {
-    elements.historyModal.classList.remove("active");
-  });
+  // Detail Modal Close, Escape & Focus Trap
+  elements.modalCloseBtn.addEventListener("click", closeHistoryModal);
   elements.historyModal.addEventListener("click", (e) => {
     if (e.target === elements.historyModal) {
-      elements.historyModal.classList.remove("active");
+      closeHistoryModal();
+    }
+  });
+  elements.historyModal.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeHistoryModal();
+      return;
+    }
+    if (e.key === "Tab") {
+      const focusable = Array.from(
+        elements.historyModal.querySelectorAll('a[href], button:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')
+      ).filter(el => el.offsetParent !== null);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   });
 
@@ -601,10 +843,37 @@ function setupEventListeners() {
 }
 
 // ================= Address / City Geocoding =================
+async function fetchWithTimeout(resource, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(resource, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function applyGeocodedLocation(best, fallbackQuery) {
+  const lat = Number(best?.lat);
+  const lng = Number(best?.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return false;
+  }
+  state.currentLat = lat;
+  state.currentLng = lng;
+  const rawName = typeof best.display_name === "string" && best.display_name.trim() ? best.display_name : fallbackQuery;
+  const parts = rawName.split(",");
+  state.currentCityName = parts.slice(0, 2).join(",").trim().slice(0, 120);
+  elements.currentCityLabel.textContent = state.currentCityName;
+  return true;
+}
+
 async function handleAddressSearch() {
-  const query = elements.addressInput ? elements.addressInput.value.trim() : "";
+  hideA11yAlert();
+  const query = elements.addressInput ? elements.addressInput.value.trim().slice(0, 200) : "";
   if (!query) {
-    alert("Bitte geben Sie einen Ort, eine Postleitzahl oder eine Adresse ein.");
+    showA11yAlert("Bitte geben Sie einen Ort, eine Postleitzahl oder eine Adresse ein.");
+    if (elements.addressInput) elements.addressInput.focus();
     return;
   }
 
@@ -614,15 +883,9 @@ async function handleAddressSearch() {
   updateApiStatus(`Suche nach "${query}"...`, "loading");
 
   try {
-    const res = await fetch(`/api/geocode?q=${encodeURIComponent(query)}`);
+    const res = await fetchWithTimeout(`/api/geocode?q=${encodeURIComponent(query)}`, 8000);
     const data = await res.json();
-    if (data.ok && Array.isArray(data.results) && data.results.length > 0) {
-      const best = data.results[0];
-      state.currentLat = parseFloat(best.lat);
-      state.currentLng = parseFloat(best.lon);
-      const parts = (best.display_name || query).split(",");
-      state.currentCityName = parts.slice(0, 2).join(",").trim();
-      elements.currentCityLabel.textContent = state.currentCityName;
+    if (data.ok && Array.isArray(data.results) && data.results.length > 0 && applyGeocodedLocation(data.results[0], query)) {
       await loadStations();
     } else {
       throw new Error("Ort nicht gefunden");
@@ -631,22 +894,16 @@ async function handleAddressSearch() {
     console.warn("Geocode proxy failed, attempting direct OpenStreetMap Nominatim:", err);
     try {
       const directUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&countrycodes=de&limit=1`;
-      const directRes = await fetch(directUrl);
+      const directRes = await fetchWithTimeout(directUrl, 8000);
       const directData = await directRes.json();
-      if (Array.isArray(directData) && directData.length > 0) {
-        const best = directData[0];
-        state.currentLat = parseFloat(best.lat);
-        state.currentLng = parseFloat(best.lon);
-        const parts = (best.display_name || query).split(",");
-        state.currentCityName = parts.slice(0, 2).join(",").trim();
-        elements.currentCityLabel.textContent = state.currentCityName;
+      if (Array.isArray(directData) && directData.length > 0 && applyGeocodedLocation(directData[0], query)) {
         await loadStations();
       } else {
-        alert(`Der Ort "${query}" wurde in Deutschland leider nicht gefunden. Bitte prüfen Sie die PLZ oder Schreibweise.`);
+        showA11yAlert(`Der Ort "${query}" wurde in Deutschland leider nicht gefunden. Bitte prüfen Sie die PLZ oder Schreibweise.`);
         updateApiStatus("Ort nicht gefunden", "standard");
       }
     } catch (e2) {
-      alert("Suche momentan nicht erreichbar. Bitte einen Ort aus dem Dropdown auswählen.");
+      showA11yAlert("Suche momentan nicht erreichbar. Bitte einen Ort aus dem Dropdown auswählen.");
       updateApiStatus("Suchfehler", "standard");
     }
   } finally {
@@ -657,8 +914,9 @@ async function handleAddressSearch() {
 
 // ================= Geolocation =================
 function requestGpsLocation() {
+  hideA11yAlert();
   if (!navigator.geolocation) {
-    alert("Geolocation wird von diesem Browser leider nicht unterstützt.");
+    showA11yAlert("Geolocation wird von diesem Browser leider nicht unterstützt.");
     return;
   }
 
@@ -675,8 +933,8 @@ function requestGpsLocation() {
       elements.gpsBtn.querySelector("span").textContent = "GPS Ortung";
       loadStations();
     },
-    (err) => {
-      alert("Standortermittlung fehlgeschlagen. Bitte aktivieren Sie den GPS-Zugriff im Browser oder nutzen Sie die Suchleiste.");
+    () => {
+      showA11yAlert("Standortermittlung fehlgeschlagen. Bitte aktivieren Sie den GPS-Zugriff im Browser oder nutzen Sie die Suchleiste.");
       elements.gpsBtn.querySelector("span").textContent = "GPS Ortung";
       updateApiStatus("GPS nicht verfügbar", "standard");
     },
@@ -689,9 +947,8 @@ async function loadStations() {
   elements.refreshBtn.classList.add("spinning");
   updateApiStatus("Aktuelle Tankstellenpreise werden geladen...", "loading");
 
-  // Query server API proxy to avoid CORS and get real stations & prices
-  const apiKeyParam = state.apiKey ? `&apikey=${encodeURIComponent(state.apiKey)}` : "";
-  const proxyUrl = `/api/stations?lat=${state.currentLat}&lng=${state.currentLng}&rad=${state.radius}&type=all${apiKeyParam}`;
+  // Query server API proxy to avoid CORS and keep API keys server-side
+  const proxyUrl = `/api/stations?lat=${encodeURIComponent(state.currentLat)}&lng=${encodeURIComponent(state.currentLng)}&rad=${encodeURIComponent(state.radius)}&type=all`;
 
   try {
     const res = await fetch(proxyUrl);
@@ -699,27 +956,27 @@ async function loadStations() {
       const data = await res.json();
       if (data.ok && Array.isArray(data.stations) && data.stations.length > 0) {
         state.stations = data.stations.map(s => ({
-          id: s.id,
-          name: s.name,
-          brand: s.brand || "Tankstelle",
-          street: s.street || "",
-          houseNumber: s.houseNumber || "",
-          postCode: s.postCode || "",
-          place: s.place || state.currentCityName.split(",")[0],
-          lat: s.lat,
-          lng: s.lng,
-          dist: s.dist != null ? +s.dist : 0,
+          id: String(s.id || ""),
+          name: String(s.name || ""),
+          brand: String(s.brand || "Tankstelle"),
+          street: String(s.street || ""),
+          houseNumber: String(s.houseNumber || ""),
+          postCode: String(s.postCode || ""),
+          place: String(s.place || state.currentCityName.split(",")[0]),
+          lat: safeCoord(s.lat, -90, 90, state.currentLat),
+          lng: safeCoord(s.lng, -180, 180, state.currentLng),
+          dist: Number.isFinite(+s.dist) ? +s.dist : 0,
           isOpen: s.isOpen !== false,
           e5: s.e5,
           e10: s.e10,
           diesel: s.diesel,
-          isLiveMtsK: s.isLiveMtsK
+          isLiveMtsK: Boolean(s.isLiveMtsK)
         }));
 
         if (data.isLiveMtsK) {
-          updateApiStatus("🟢 MTS-K Live-Echtzeitpreise aktiv", "live");
+          updateApiStatus("MTS-K Live-Echtzeitpreise aktiv", "live");
         } else {
-          updateApiStatus("⚡ Live-Tankstellen (MTS-K Basis) & tagesaktuelle Marktpreise", "standard");
+          updateApiStatus("Live-Tankstellen (MTS-K Basis) & tagesaktuelle Marktpreise", "standard");
         }
 
         renderStations();
@@ -731,47 +988,51 @@ async function loadStations() {
       }
     }
   } catch (err) {
-    console.warn("API proxy unreachable, attempting direct Tankerkönig API:", err);
+    console.warn("API proxy unreachable, attempting direct Tankerkönig demo API:", err);
   }
 
-  // Direct fetch fallback for static hosts (e.g. GitHub Pages without Node backend)
-  const keyToUse = state.apiKey || "f30e0ef2-57d3-447f-bd1e-ec5bcf7092f2";
-  if (keyToUse && keyToUse.length > 10) {
-    try {
-      const directUrl = `https://creativecommons.tankerkoenig.de/json/list.php?lat=${state.currentLat}&lng=${state.currentLng}&rad=${state.radius}&sort=dist&type=all&apikey=${keyToUse}`;
-      const directRes = await fetch(directUrl);
-      if (directRes.ok) {
-        const directData = await directRes.json();
-        if (directData.ok && Array.isArray(directData.stations) && directData.stations.length > 0) {
-          state.stations = directData.stations.map(s => ({
-            id: s.id,
-            name: s.name,
-            brand: s.brand || "Tankstelle",
-            street: s.street || "",
-            houseNumber: s.houseNumber || "",
-            postCode: s.postCode || "",
-            place: s.place || state.currentCityName.split(",")[0],
-            lat: s.lat,
-            lng: s.lng,
-            dist: s.dist != null ? +s.dist : 0,
-            isOpen: s.isOpen !== false,
-            e5: s.e5,
-            e10: s.e10,
-            diesel: s.diesel,
-            isLiveMtsK: true
-          }));
-          updateApiStatus("🟢 MTS-K Live-Echtzeitpreise aktiv (GitHub Pages)", "live");
-          renderStations();
-          render12MonthChart();
-          renderMonthChips();
-          renderSelectedMonthDetail();
-          elements.refreshBtn.classList.remove("spinning");
-          return;
-        }
+  // Direct fetch fallback for static hosts / WebView (uses official public demo UUID only)
+  try {
+    const directUrl = new URL("https://creativecommons.tankerkoenig.de/json/list.php");
+    directUrl.searchParams.set("lat", String(safeCoord(state.currentLat, -90, 90, 50.9803)));
+    directUrl.searchParams.set("lng", String(safeCoord(state.currentLng, -180, 180, 11.3290)));
+    directUrl.searchParams.set("rad", String(safeCoord(state.radius, 1, 25, 5)));
+    directUrl.searchParams.set("sort", "dist");
+    directUrl.searchParams.set("type", "all");
+    directUrl.searchParams.set("apikey", PUBLIC_DEMO_KEY);
+
+    const directRes = await fetch(directUrl.toString());
+    if (directRes.ok) {
+      const directData = await directRes.json();
+      if (directData.ok && Array.isArray(directData.stations) && directData.stations.length > 0) {
+        state.stations = directData.stations.map(s => ({
+          id: String(s.id || ""),
+          name: String(s.name || ""),
+          brand: String(s.brand || "Tankstelle"),
+          street: String(s.street || ""),
+          houseNumber: String(s.houseNumber || ""),
+          postCode: String(s.postCode || ""),
+          place: String(s.place || state.currentCityName.split(",")[0]),
+          lat: safeCoord(s.lat, -90, 90, state.currentLat),
+          lng: safeCoord(s.lng, -180, 180, state.currentLng),
+          dist: Number.isFinite(+s.dist) ? +s.dist : 0,
+          isOpen: s.isOpen !== false,
+          e5: sanitizeDirectPrice(s.e5, s, "e5"),
+          e10: sanitizeDirectPrice(s.e10, s, "e10"),
+          diesel: sanitizeDirectPrice(s.diesel, s, "diesel"),
+          isLiveMtsK: false
+        }));
+        updateApiStatus("Live-Tankstellen (MTS-K Basis) & tagesaktuelle Marktpreise", "standard");
+        renderStations();
+        render12MonthChart();
+        renderMonthChips();
+        renderSelectedMonthDetail();
+        elements.refreshBtn.classList.remove("spinning");
+        return;
       }
-    } catch (directErr) {
-      console.warn("Direct Tankerkönig fetch error:", directErr);
     }
+  } catch (directErr) {
+    console.warn("Direct Tankerkönig fetch error:", directErr);
   }
 
   // Fallback if backend proxy is temporarily offline
@@ -812,7 +1073,7 @@ async function loadStations() {
       };
     }).filter(st => st.dist <= state.radius);
 
-    updateApiStatus("⚡ Lokale Tankstellen & tagesaktuelle Marktpreise", "standard");
+    updateApiStatus("Lokale Tankstellen & tagesaktuelle Marktpreise", "standard");
     renderStations();
     render12MonthChart();
     renderMonthChips();
@@ -863,23 +1124,28 @@ function renderStations() {
     elements.savingStat.textContent = `bis zu ${diff.toFixed(2).replace(".", ",")} €`;
   }
 
-  // Populate HTML
+  // Populate HTML using data-* attributes, escaped coordinates, and full ARIA semantics
   elements.stationsList.innerHTML = list.map((st, idx) => {
     const isFav = state.favorites.some(f => f.id === st.id);
     const price = st[fuel] || 1.749;
     const isCheapest = idx === 0 && state.sortBy === "price";
+    const safeId = escapeHtml(st.id);
+    const safeName = escapeHtml(st.name);
+    const safeDist = Number.isFinite(+st.dist) ? (+st.dist).toFixed(1) : "0.0";
+    const mapsUrl = escapeHtml(buildGoogleMapsUrl(st.lat, st.lng));
+    const favLabel = isFav ? `${safeName} aus Favoriten entfernen` : `${safeName} als Favorit speichern`;
 
     return `
-      <div class="station-card ${isCheapest ? 'cheapest-station' : ''}">
+      <article class="station-card ${isCheapest ? 'cheapest-station' : ''}" aria-label="${safeName}">
         <div class="station-top-row">
           <div class="brand-badge-box">
-            <div class="brand-badge">${escapeHtml(st.brand || 'TANK')}</div>
+            <div class="brand-badge" aria-hidden="true">${escapeHtml(st.brand || 'TANK')}</div>
             <div class="station-meta">
-              <h3>${escapeHtml(st.name)}</h3>
+              <h3>${safeName}</h3>
               <div class="station-address">${escapeHtml(st.street ? `${st.street}, ${st.place}` : st.place)}</div>
               <div class="station-distance">
-                📍 ${st.dist} km entfernt
-                ${st.isOpen ? '<span style="color:var(--color-success);font-weight:700;">• Geöffnet</span>' : '<span style="color:var(--color-danger)">• Geschlossen</span>'}
+                <span aria-hidden="true">📍</span> ${safeDist.replace(".", ",")} km entfernt
+                ${st.isOpen ? '<span style="color:var(--color-success);font-weight:700;">• Geöffnet</span>' : '<span style="color:var(--color-danger);font-weight:700;">• Geschlossen</span>'}
               </div>
             </div>
           </div>
@@ -892,19 +1158,19 @@ function renderStations() {
         </div>
 
         <div class="station-actions">
-          <button class="fav-btn ${isFav ? 'is-fav' : ''}" onclick="toggleFavorite('${st.id}')" title="Als Favorit speichern">
-            ★
+          <button type="button" class="fav-btn ${isFav ? 'is-fav' : ''}" data-action="toggle-fav" data-station-id="${safeId}" aria-pressed="${isFav ? 'true' : 'false'}" aria-label="${favLabel}" title="${favLabel}">
+            <span aria-hidden="true">★</span>
           </button>
           <div class="action-buttons-group">
-            <button class="btn-sm" onclick="openPriceHistoryModal('${st.id}')">
-              📈 30 Tage
+            <button type="button" class="btn-sm" data-action="open-history" data-station-id="${safeId}" aria-label="30-Tage-Preishistorie für ${safeName} anzeigen">
+              <span aria-hidden="true">📈</span> 30 Tage
             </button>
-            <a href="https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lng}" target="_blank" class="btn-sm btn-nav">
-              🚗 Route
+            <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" class="btn-sm btn-nav" aria-label="Route zu ${safeName} in Google Maps öffnen">
+              <span aria-hidden="true">🚗</span> Route
             </a>
           </div>
         </div>
-      </div>
+      </article>
     `;
   }).join("");
 
@@ -912,12 +1178,19 @@ function renderStations() {
 }
 
 // ================= Format Price Helper =================
+function formatSpokenPrice(price) {
+  const num = Number(price);
+  if (!Number.isFinite(num) || num <= 0) return "Preis nicht verfügbar";
+  return `${num.toFixed(3).replace(".", ",")} Euro pro Liter`;
+}
+
 function formatPriceHtml(price) {
-  if (!price) return "--";
-  const str = price.toFixed(3);
-  const euroCent = str.slice(0, -1);
+  const num = Number(price);
+  if (!Number.isFinite(num) || num <= 0) return "--";
+  const str = num.toFixed(3);
+  const euroCent = str.slice(0, -1).replace(".", ",");
   const tenth = str.slice(-1);
-  return `${euroCent}<sup class="price-sup">${tenth}</sup> €`;
+  return `<span aria-hidden="true">${euroCent}<sup class="price-sup">${tenth}</sup> €</span><span class="sr-only">${formatSpokenPrice(num)}</span>`;
 }
 
 function escapeHtml(text) {
@@ -927,7 +1200,7 @@ function escapeHtml(text) {
 }
 
 // ================= Favorites System =================
-window.toggleFavorite = function(stationId) {
+function toggleFavorite(stationId) {
   const idx = state.favorites.findIndex(f => f.id === stationId);
   if (idx >= 0) {
     state.favorites.splice(idx, 1);
@@ -941,7 +1214,7 @@ window.toggleFavorite = function(stationId) {
   renderStations();
   renderFavorites();
   updateFavBadge();
-};
+}
 
 function renderFavorites() {
   const fuel = state.fuelType;
@@ -954,13 +1227,16 @@ function renderFavorites() {
   elements.emptyFavoritesState.style.display = "none";
   elements.favoritesList.innerHTML = state.favorites.map(st => {
     const price = st[fuel] || 1.729;
+    const safeId = escapeHtml(st.id);
+    const safeName = escapeHtml(st.name);
+    const mapsUrl = escapeHtml(buildGoogleMapsUrl(st.lat, st.lng));
     return `
-      <div class="station-card">
+      <article class="station-card" aria-label="${safeName}">
         <div class="station-top-row">
           <div class="brand-badge-box">
-            <div class="brand-badge">${escapeHtml(st.brand || 'TANK')}</div>
+            <div class="brand-badge" aria-hidden="true">${escapeHtml(st.brand || 'TANK')}</div>
             <div class="station-meta">
-              <h3>${escapeHtml(st.name)}</h3>
+              <h3>${safeName}</h3>
               <div class="station-address">${escapeHtml(st.street ? `${st.street}, ${st.place}` : st.place)}</div>
             </div>
           </div>
@@ -971,19 +1247,19 @@ function renderFavorites() {
         </div>
 
         <div class="station-actions">
-          <button class="fav-btn is-fav" onclick="toggleFavorite('${st.id}')" title="Aus Favoriten entfernen">
-            ★
+          <button type="button" class="fav-btn is-fav" data-action="toggle-fav" data-station-id="${safeId}" aria-pressed="true" aria-label="${safeName} aus Favoriten entfernen" title="Aus Favoriten entfernen">
+            <span aria-hidden="true">★</span>
           </button>
           <div class="action-buttons-group">
-            <button class="btn-sm" onclick="openPriceHistoryModal('${st.id}')">
-              📈 30 Tage
+            <button type="button" class="btn-sm" data-action="open-history" data-station-id="${safeId}" aria-label="30-Tage-Preishistorie für ${safeName} anzeigen">
+              <span aria-hidden="true">📈</span> 30 Tage
             </button>
-            <a href="https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lng}" target="_blank" class="btn-sm btn-nav">
-              🚗 Route
+            <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" class="btn-sm btn-nav" aria-label="Route zu ${safeName} in Google Maps öffnen">
+              <span aria-hidden="true">🚗</span> Route
             </a>
           </div>
         </div>
-      </div>
+      </article>
     `;
   }).join("");
 }
@@ -993,10 +1269,11 @@ function updateFavBadge() {
 }
 
 // ================= 30-Day Price Trend Modal =================
-window.openPriceHistoryModal = function(stationId) {
+function openPriceHistoryModal(stationId, triggerEl) {
   const st = state.stations.find(s => s.id === stationId) || state.favorites.find(s => s.id === stationId);
   if (!st) return;
 
+  lastFocusedElement = triggerEl || document.activeElement;
   const curPrice = st[state.fuelType] || 1.749;
   const historyPoints = [];
   let minP = 999;
@@ -1017,15 +1294,30 @@ window.openPriceHistoryModal = function(stationId) {
   elements.modalMinPrice.innerHTML = formatPriceHtml(minP);
   elements.modalMaxPrice.innerHTML = formatPriceHtml(maxP);
 
-  // Nav Links
-  elements.modalNavGoogle.href = `https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lng}`;
-  elements.modalNavApple.href = `https://maps.apple.com/?daddr=${st.lat},${st.lng}`;
+  // Nav Links with validated coordinates
+  elements.modalNavGoogle.href = buildGoogleMapsUrl(st.lat, st.lng);
+  elements.modalNavApple.href = buildAppleMapsUrl(st.lat, st.lng);
 
-  // Render SVG chart
+  // Render SVG chart + accessible data table
   renderModalSvgChart(historyPoints, minP, maxP);
+  if (elements.modalChartSvg) {
+    elements.modalChartSvg.setAttribute(
+      "aria-label",
+      `30-Tage-Preisverlauf für ${st.name}: Aktuell ${formatSpokenPrice(curPrice)}, Tiefstwert ${minP.toFixed(3).replace(".", ",")} Euro, Höchstwert ${maxP.toFixed(3).replace(".", ",")} Euro.`
+    );
+  }
+  if (elements.modalTableBody) {
+    elements.modalTableBody.innerHTML = historyPoints.map((p, idx) => {
+      const daysAgo = historyPoints.length - 1 - idx;
+      const dayLabel = daysAgo === 0 ? "Heute" : `vor ${daysAgo} ${daysAgo === 1 ? "Tag" : "Tagen"}`;
+      return `<tr><td>${escapeHtml(dayLabel)}</td><td>${p.toFixed(3).replace(".", ",")} €</td></tr>`;
+    }).join("");
+  }
 
+  elements.historyModal.removeAttribute("hidden");
   elements.historyModal.classList.add("active");
-};
+  if (elements.modalCloseBtn) elements.modalCloseBtn.focus();
+}
 
 function renderModalSvgChart(points, minP, maxP) {
   const w = 500;
@@ -1214,36 +1506,53 @@ function render12MonthChart() {
       <circle cx="${xE5}" cy="${yE5}" r="${isSelected ? 6 : 4}" fill="#10b981"/>
     `;
 
-    // Month label on X-axis
+    // Month label on X-axis (uses data-month-idx + delegated listener instead of inline onclick)
     svgContent += `
-      <text x="${xE5}" y="${h - 12}" font-size="${isSelected ? '10' : '9'}" font-weight="${isSelected ? 'bold' : 'normal'}" fill="${isSelected ? 'var(--color-primary)' : 'var(--color-text-muted)'}" text-anchor="middle" style="cursor:pointer;" onclick="selectMonth(${i})">
-        ${d.month.split(" ")[0]}
+      <text x="${xE5}" y="${h - 12}" font-size="${isSelected ? '10' : '9'}" font-weight="${isSelected ? 'bold' : 'normal'}" fill="${isSelected ? 'var(--color-primary)' : 'var(--color-text-muted)'}" text-anchor="middle" style="cursor:pointer;" data-month-idx="${i}">
+        ${escapeHtml(d.month.split(" ")[0])}
       </text>
-      <!-- Click target transparent rect -->
-      <rect x="${xE5 - 15}" y="0" width="30" height="${h}" fill="transparent" style="cursor:pointer;" onclick="selectMonth(${i})">
-        <title>${d.label}&#10;Super E5: ${d.calcE5.toFixed(3)} €&#10;Super E10: ${d.calcE10.toFixed(3)} €&#10;Diesel: ${d.calcDiesel.toFixed(3)} €&#10;Brent Öl: $${d.brentOilUsd.toFixed(1)}/bbl</title>
+      <!-- Click & keyboard target transparent rect -->
+      <rect x="${xE5 - 15}" y="0" width="30" height="${h}" fill="transparent" style="cursor:pointer;" tabindex="0" role="button" aria-pressed="${isSelected ? 'true' : 'false'}" aria-label="${escapeHtml(d.label)}: Super E5 ${d.calcE5.toFixed(3).replace('.', ',')} Euro, Super E10 ${d.calcE10.toFixed(3).replace('.', ',')} Euro, Diesel ${d.calcDiesel.toFixed(3).replace('.', ',')} Euro, Brent Rohöl ${d.brentOilUsd.toFixed(1).replace('.', ',')} Dollar" data-month-idx="${i}">
+        <title>${escapeHtml(d.label)}&#10;Super E5: ${d.calcE5.toFixed(3)} €&#10;Super E10: ${d.calcE10.toFixed(3)} €&#10;Diesel: ${d.calcDiesel.toFixed(3)} €&#10;Brent Öl: $${d.brentOilUsd.toFixed(1)}/bbl</title>
       </rect>
     `;
   });
 
   elements.trendChartSvg.innerHTML = svgContent;
+  const activeMonth = data[state.selectedMonthIdx] || data[data.length - 1];
+  elements.trendChartSvg.setAttribute(
+    "aria-label",
+    `12-Monats-Diagramm für Kraftstoffpreise und Brent Rohöl. Ausgewählter Monat: ${activeMonth.label}, Super E5 ${activeMonth.calcE5.toFixed(3).replace(".", ",")} Euro, Diesel ${activeMonth.calcDiesel.toFixed(3).replace(".", ",")} Euro.`
+  );
+
+  if (elements.trendTableBody) {
+    elements.trendTableBody.innerHTML = data.map(d => `
+      <tr>
+        <th scope="row">${escapeHtml(d.label)}</th>
+        <td>${d.calcE5.toFixed(3).replace(".", ",")} €</td>
+        <td>${d.calcE10.toFixed(3).replace(".", ",")} €</td>
+        <td>${d.calcDiesel.toFixed(3).replace(".", ",")} €</td>
+        <td>${d.brentOilUsd.toFixed(2).replace(".", ",")} $</td>
+      </tr>
+    `).join("");
+  }
 }
 
 function renderMonthChips() {
   const data = getTwelveMonthCalculatedData();
   elements.monthsChipsContainer.innerHTML = data.map((d, i) => `
-    <button class="month-chip ${i === state.selectedMonthIdx ? 'active' : ''}" onclick="selectMonth(${i})">
-      ${d.label}
+    <button type="button" class="month-chip ${i === state.selectedMonthIdx ? 'active' : ''}" aria-pressed="${i === state.selectedMonthIdx ? 'true' : 'false'}" data-month-idx="${i}">
+      ${escapeHtml(d.label)}
     </button>
   `).join("");
 }
 
-window.selectMonth = function(idx) {
+function selectMonth(idx) {
   state.selectedMonthIdx = idx;
   render12MonthChart();
   renderMonthChips();
   renderSelectedMonthDetail();
-};
+}
 
 function renderSelectedMonthDetail() {
   const data = getTwelveMonthCalculatedData();
@@ -1253,45 +1562,45 @@ function renderSelectedMonthDetail() {
   elements.monthDetailCard.innerHTML = `
     <div class="month-detail-grid">
       <div class="detail-section">
-        <h4>📊 Preise & Rohöl (${d.label})</h4>
+        <h4><span aria-hidden="true">📊</span> Preise &amp; Rohöl (${escapeHtml(d.label)})</h4>
         <div class="price-metric-box">
           <div class="metric-row">
             <span>Super E5 Schnitt:</span>
-            <span class="metric-val text-green">${d.calcE5.toFixed(3)} €</span>
+            <span class="metric-val text-green">${d.calcE5.toFixed(3).replace(".", ",")} €</span>
           </div>
           <div class="metric-row">
             <span>Super E10 Schnitt:</span>
-            <span class="metric-val" style="color:#0ea5e9;">${d.calcE10.toFixed(3)} €</span>
+            <span class="metric-val" style="color:var(--color-primary);">${d.calcE10.toFixed(3).replace(".", ",")} €</span>
           </div>
           <div class="metric-row">
             <span>Diesel Schnitt:</span>
-            <span class="metric-val text-blue">${d.calcDiesel.toFixed(3)} €</span>
+            <span class="metric-val text-blue">${d.calcDiesel.toFixed(3).replace(".", ",")} €</span>
           </div>
           <div class="metric-row" style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--color-border);">
             <span>Brent Rohöl (Weltmarkt):</span>
-            <span class="metric-val" style="color:#f59e0b;">${d.brentOilUsd.toFixed(2)} $ / bbl</span>
+            <span class="metric-val" style="color:var(--color-accent);">${d.brentOilUsd.toFixed(2).replace(".", ",")} $ / bbl</span>
           </div>
           <div class="metric-row">
             <span>Rohölanteil am Liter:</span>
-            <span class="metric-val">${d.oilEquivalentCt.toFixed(1)} ct/L</span>
+            <span class="metric-val">${d.oilEquivalentCt.toFixed(1).replace(".", ",")} ct/L</span>
           </div>
           <div class="metric-row">
-            <span>Steuern, Abgaben & CO₂:</span>
-            <span class="metric-val">${d.taxAndDutyCt.toFixed(1)} ct/L</span>
+            <span>Steuern, Abgaben &amp; CO₂:</span>
+            <span class="metric-val">${d.taxAndDutyCt.toFixed(1).replace(".", ",")} ct/L</span>
           </div>
           <div class="metric-row">
-            <span>Marge, Transport & Vertrieb:</span>
-            <span class="metric-val">${d.marginCt.toFixed(1)} ct/L</span>
+            <span>Marge, Transport &amp; Vertrieb:</span>
+            <span class="metric-val">${d.marginCt.toFixed(1).replace(".", ",")} ct/L</span>
           </div>
         </div>
       </div>
 
       <div class="detail-section">
-        <h4>🏖️ Lokale Schulferien & Feiertage (${state.selectedFederalState || 'BY'})</h4>
+        <h4><span aria-hidden="true">🏖️</span> Lokale Schulferien &amp; Feiertage (${escapeHtml(state.selectedFederalState || 'BY')})</h4>
         <div class="holiday-tag-list">
           ${holidays.map(h => `
             <div class="holiday-tag ${h.toLowerCase().includes('ferien') ? 'vacation' : ''}">
-              <strong>${h.toLowerCase().includes('ferien') ? '🎒 Schulferien' : '🗓️ Feiertag / Event'}</strong>
+              <strong>${h.toLowerCase().includes('ferien') ? '<span aria-hidden="true">🎒</span> Schulferien' : '<span aria-hidden="true">🗓️</span> Feiertag / Event'}</strong>
               <span>${escapeHtml(h)}</span>
             </div>
           `).join("")}
@@ -1303,9 +1612,13 @@ function renderSelectedMonthDetail() {
 
 // ================= Calculator =================
 function recalculateSavings() {
-  const tank = parseFloat(elements.calcTankSize.value) || 50;
-  const kmYear = parseFloat(elements.calcKmYear.value) || 15000;
-  const l100 = parseFloat(elements.calcConsumption.value) || 7.0;
+  const rawTank = parseFloat(elements.calcTankSize.value);
+  const rawKm = parseFloat(elements.calcKmYear.value);
+  const rawL100 = parseFloat(elements.calcConsumption.value);
+
+  const tank = Number.isFinite(rawTank) ? Math.min(Math.max(rawTank, 10), 200) : 50;
+  const kmYear = Number.isFinite(rawKm) ? Math.min(Math.max(rawKm, 500), 250000) : 15000;
+  const l100 = Number.isFinite(rawL100) ? Math.min(Math.max(rawL100, 1), 40) : 7.0;
 
   const totalLitersYear = (kmYear / 100) * l100;
   const diffPerLiter = 0.12; // 12 cents average spread

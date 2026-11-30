@@ -1,7 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.example.BuildConfig
 import com.example.data.api.ApiClient
 import com.example.data.api.TankerkoenigApiService
 import com.example.data.local.AppDatabase
@@ -32,20 +32,8 @@ class FuelRepository(
     private val apiService: TankerkoenigApiService = ApiClient.tankerkoenigService,
     private val favoriteDao: FavoriteDao = AppDatabase.getInstance(context).favoriteDao()
 ) {
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences("tankfinder_prefs", Context.MODE_PRIVATE)
-
-    init {
-        val existing = prefs.getString(KEY_CUSTOM_API_KEY, null)?.trim()
-        if (existing.isNullOrBlank() || existing == DEFAULT_API_KEY) {
-            prefs.edit().putString(KEY_CUSTOM_API_KEY, BUNDLED_API_KEY).apply()
-        }
-    }
-
     companion object {
-        const val BUNDLED_API_KEY = "f30e0ef2-57d3-447f-bd1e-ec5bcf7092f2"
         const val DEFAULT_API_KEY = "00000000-0000-0000-0000-000000000002"
-        private const val KEY_CUSTOM_API_KEY = "custom_api_key"
 
         /**
          * Calculates 12-month historical statistics with local holidays, school vacations and crude oil data.
@@ -207,26 +195,11 @@ class FuelRepository(
     }
 
     fun getApiKey(): String {
-        val custom = prefs.getString(KEY_CUSTOM_API_KEY, null)?.trim()
-        if (!custom.isNullOrBlank() && custom != DEFAULT_API_KEY && custom.length > 10) {
-            return custom
-        }
-        val buildKey = com.example.BuildConfig.TANKERKOENIG_API_KEY.trim()
+        val buildKey = BuildConfig.TANKERKOENIG_API_KEY.trim()
         if (buildKey.isNotBlank() && buildKey != DEFAULT_API_KEY && buildKey.length > 10) {
             return buildKey
         }
-        return BUNDLED_API_KEY
-    }
-
-    fun saveCustomApiKey(key: String?) {
-        val trimmed = key?.trim()
-        prefs.edit().apply {
-            if (trimmed.isNullOrBlank() || trimmed == DEFAULT_API_KEY) {
-                putString(KEY_CUSTOM_API_KEY, BUNDLED_API_KEY)
-            } else {
-                putString(KEY_CUSTOM_API_KEY, trimmed)
-            }
-        }.apply()
+        return DEFAULT_API_KEY
     }
 
     fun isUsingCustomKey(): Boolean {
@@ -243,7 +216,6 @@ class FuelRepository(
     ): Result<List<Station>> = withContext(Dispatchers.IO) {
         val activeKey = getApiKey()
         val radIntOrFloat = radiusKm.coerceIn(1f, 25f)
-        val apiSort = if (sortOption == SortOption.PRICE) "price" else "dist"
 
         try {
             val response = try {
@@ -251,7 +223,7 @@ class FuelRepository(
                     lat = lat,
                     lng = lng,
                     rad = radIntOrFloat,
-                    sort = apiSort,
+                    sort = "dist",
                     type = "all",
                     apiKey = activeKey
                 )
@@ -297,7 +269,6 @@ class FuelRepository(
                 Result.failure(Exception(errorMsg))
             }
         } catch (e: Exception) {
-            e.printStackTrace()
             val fallback = generateFallbackStations(lat, lng, radiusKm, fuelType, sortOption)
             if (fallback.isNotEmpty()) {
                 Result.success(fallback)
